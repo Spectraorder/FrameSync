@@ -1,0 +1,23 @@
+[project]
+name = "framesync"
+version = "2.2.3"
+description = "A clean Windows video player that matches your monitor's refresh rate to the video's frame rate"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "PySide6-Essentials>=6.7",
+    "python-mpv>=1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pillow>=10",
+    "pyflakes>=3",
+    "pyinstaller>=6",
+]
+
+[tool.uv]
+# an application, not a library: nothing to build or install into site-packages
+package = false
+environments = ["sys_platform == 'win32'"]

@@ -1,0 +1,14 @@
+# Third-party software
+
+The FrameSync Player installer bundles the following. None of it is modified.
+
+| Component | License | Source |
+|---|---|---|
+| libmpv (`libmpv-2.dll`), including FFmpeg, libass and other libraries | GPL-2.0-or-later / GPL-3.0 | mpv commit [`bcde6b93c`](https://github.com/mpv-player/mpv/commit/bcde6b93c), built by [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake), release `20261111` |
+| Qt 6 and PySide6 | LGPL-3.0 | [code.qt.io](https://code.qt.io/cgit/pyside/pyside-setup.git/) |
+| python-mpv | GPL-2.0-or-later / LGPL-2.1-or-later | [jaseg/python-mpv](https://github.com/jaseg/python-mpv) |
+| Python | PSF-2.0 | [python.org](https://www.python.org/downloads/source/) |
+
+Exact versions of the Python packages are recorded in `uv.lock`. The build recipes and dependency versions for libmpv are in the mpv-winbuild-cmake repository linked above.
+
+FFmpeg's command-line program, which the clip feature uses, is not bundled.

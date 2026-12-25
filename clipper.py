@@ -1,0 +1,332 @@
+"""Clip export: cut [start, end] out of the current video with ffmpeg.
+
+Lossless mode mirrors the classic `ffmpeg -ss A -to B -i in -c copy out` (fast, no re-encode; the start
+can snap to the previous keyframe). Precise mode re-encodes (H.264 + AAC) and cuts on the exact frame.
+Output files are numbered <video name>_01.<ext>, _02 ... and never overwrite anything.
+"""
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from PySide6.QtCore import QProcess, QStandardPaths, Qt
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QProgressBar, QPushButton, QRadioButton, QVBoxLayout)
+
+COPY_FRIENDLY_EXTS = {".mp4", ".mkv", ".mov", ".m4v", ".webm", ".ts", ".m2ts", ".mts", ".avi", ".flv"}
+
+
+def parse_time(text: str):
+    """'1:02:03.5', '02:03', '123.4' -> milliseconds, or None if invalid."""
+    t = text.strip().replace("：", ":").replace(",", ".")
+    if not t:
+        return None
+    parts = t.split(":")
+    if len(parts) > 3:
+        return None
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError:
+        return None
+    if any(n < 0 for n in nums):
+        return None
+    sec = 0.0
+    for n in nums:
+        sec = sec * 60 + n
+    return int(round(sec * 1000))
+
+
+def fmt_ms(ms: int) -> str:
+    ms = max(0, int(ms))
+    h, rem = divmod(ms, 3600_000)
+    m, rem = divmod(rem, 60_000)
+    s, f = divmod(rem, 1000)
+    return f"{h:02}:{m:02}:{s:02}.{f:03}"
+
+
+def find_ffmpeg(configured: str = "") -> str:
+    if configured and Path(configured).is_file():
+        return configured
+    return shutil.which("ffmpeg") or ""
+
+
+def next_output_path(folder: Path, stem: str, ext: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r'[<>:"/\\|?*]', "_", stem).strip() or "clip"
+    for n in range(1, 1000):
+        cand = folder / f"{safe}_{n:02}{ext}"
+        if not cand.exists():
+            return cand
+    raise RuntimeError(f"{folder} 里 {safe}_01 到 {safe}_999 都已存在")
+
+
+def build_command(ffmpeg: str, src: str, out: str, start_ms: int, end_ms: int, precise: bool):
+    a, b = start_ms / 1000, end_ms / 1000
+    common = [ffmpeg, "-hide_banner", "-nostdin", "-n", "-progress", "pipe:1", "-nostats"]
+    if precise:
+        return common + ["-ss", f"{a:.3f}", "-i", src, "-t", f"{b - a:.3f}",
+                         "-map", "0:v:0", "-map", "0:a?", "-sn", "-dn",
+                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out]
+    cmd = common + ["-ss", f"{a:.3f}", "-to", f"{b:.3f}", "-i", src]
+    if Path(src).suffix.lower() in (".mkv", ".webm"):
+        cmd += ["-map", "0"]   # Matroska can hold every track (all audio + subtitle tracks)
+    return cmd + ["-c", "copy", "-avoid_negative_ts", "make_zero", out]
+
+
+class ClipDialog(QDialog):
+    """Non-modal clip panel bound to the player window."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.proc = None
+        self.out_path = None
+        self.setWindowTitle("截取片段")
+        self.setMinimumWidth(500)
+        v = QVBoxLayout(self)
+        form = QFormLayout()
+        form.setVerticalSpacing(8)
+        v.addLayout(form)
+
+        self.lbl_video = QLabel()
+        self.lbl_video.setWordWrap(True)
+        form.addRow("视频", self.lbl_video)
+
+        def time_row(label, mark_slot):
+            edit = QLineEdit()
+            edit.setPlaceholderText("时:分:秒，例如 00:09:59")
+            here = QPushButton("当前位置")
+            here.setToolTip("用播放进度作为这个时间 (快捷键 I / O)")
+            here.clicked.connect(mark_slot)
+            row = QHBoxLayout()
+            row.addWidget(edit, 1)
+            row.addWidget(here)
+            form.addRow(label, row)
+            edit.textChanged.connect(self._times_changed)
+            return edit
+
+        self.ed_start = time_row("开始时间", lambda: self.win.mark_clip_start())
+        self.ed_end = time_row("结束时间", lambda: self.win.mark_clip_end())
+        self.lbl_len = QLabel()
+        self.lbl_len.setStyleSheet("color:#9a9aa2;")
+        form.addRow("", self.lbl_len)
+
+        self.rb_copy = QRadioButton("无损快速 (不重新编码，与原视频画质相同；起点可能对齐到之前的关键帧)")
+        self.rb_precise = QRadioButton("精确到帧 (重新编码为 H.264/MP4，较慢)")
+        self.mode = QButtonGroup(self)
+        self.mode.addButton(self.rb_copy)
+        self.mode.addButton(self.rb_precise)
+        mv = QVBoxLayout()
+        mv.addWidget(self.rb_copy)
+        mv.addWidget(self.rb_precise)
+        form.addRow("方式", mv)
+        precise = self.win.settings.value("clip_precise", False, type=bool)
+        (self.rb_precise if precise else self.rb_copy).setChecked(True)
+        self.rb_precise.toggled.connect(lambda on: self.win.settings.setValue("clip_precise", on))
+
+        self.ed_dir = QLineEdit()
+        self.ed_dir.setReadOnly(True)
+        bdir = QPushButton("更改…")
+        bdir.clicked.connect(self.choose_dir)
+        drow = QHBoxLayout()
+        drow.addWidget(self.ed_dir, 1)
+        drow.addWidget(bdir)
+        form.addRow("保存到", drow)
+
+        self.lbl_ff = QLabel()
+        self.lbl_ff.setWordWrap(True)
+        self.lbl_ff.setStyleSheet("color:#9a9aa2; font-size:11px;")
+        bff = QPushButton("选择 ffmpeg.exe…")
+        bff.clicked.connect(self.choose_ffmpeg)
+        frow = QHBoxLayout()
+        frow.addWidget(self.lbl_ff, 1)
+        frow.addWidget(bff)
+        form.addRow("FFmpeg", frow)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1000)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(6)
+        self.progress.hide()
+        v.addWidget(self.progress)
+        self.lbl_status = QLabel("原视频不会被修改。")
+        self.lbl_status.setWordWrap(True)
+        self.lbl_status.setAlignment(Qt.AlignCenter)
+        v.addWidget(self.lbl_status)
+
+        btns = QHBoxLayout()
+        self.b_preview = QPushButton("循环预览")
+        self.b_preview.setCheckable(True)
+        self.b_preview.toggled.connect(self.toggle_preview)
+        self.b_open = QPushButton("打开文件夹")
+        self.b_open.clicked.connect(self.open_folder)
+        self.b_play = QPushButton("播放片段")
+        self.b_play.clicked.connect(self.play_clip)
+        for b in (self.b_open, self.b_play):
+            b.hide()
+        self.b_run = QPushButton("开始截取")
+        self.b_run.setObjectName("primary")
+        self.b_run.setDefault(True)
+        self.b_run.clicked.connect(self.run)
+        btns.addWidget(self.b_preview)
+        btns.addStretch(1)
+        btns.addWidget(self.b_open)
+        btns.addWidget(self.b_play)
+        btns.addWidget(self.b_run)
+        v.addLayout(btns)
+        self.setStyleSheet("QPushButton#primary { background:#4f6ff0; color:white; padding:6px 18px; }"
+                           "QPushButton#primary:hover { background:#6383ff; }"
+                           "QPushButton#primary:disabled { background:#33333a; color:#777; }"
+                           "QLineEdit { background:#222226; border:1px solid #33333a; border-radius:5px; padding:4px; }"
+                           "QProgressBar { background:#2a2a30; border:none; border-radius:3px; }"
+                           "QProgressBar::chunk { background:#6e8bff; border-radius:3px; }"
+                           "QLabel, QRadioButton { background:transparent; }")
+
+    # ---------------------------------------------------------------- state
+    def refresh(self):
+        w = self.win
+        path = w.playlist[w.current] if 0 <= w.current < len(w.playlist) else None
+        self.lbl_video.setText(Path(path).name if path else "(没有正在播放的视频)")
+        a, b = w.clip_range
+        self._set_text(self.ed_start, fmt_ms(a) if a is not None else "")
+        self._set_text(self.ed_end, fmt_ms(b) if b is not None else "")
+        self.ed_dir.setText(self.output_dir())
+        ff = find_ffmpeg(w.settings.value("ffmpeg_path", ""))
+        self.lbl_ff.setText(ff if ff else "未找到 ffmpeg：请安装 FFmpeg 或手动选择 ffmpeg.exe")
+        self.lbl_ff.setStyleSheet(f"color:{'#9a9aa2' if ff else '#ff8a8a'}; font-size:11px;")
+        self._times_changed()
+
+    @staticmethod
+    def _set_text(edit, text):
+        if edit.text() != text and not edit.hasFocus():
+            edit.blockSignals(True)
+            edit.setText(text)
+            edit.blockSignals(False)
+
+    def _times_changed(self):
+        a, b = parse_time(self.ed_start.text()), parse_time(self.ed_end.text())
+        # typed values become the marks (shown on the progress bar)
+        self.win.set_clip_range(a, b, from_dialog=True)
+        if a is None or b is None:
+            self.lbl_len.setText("按 I 设开始、O 设结束，或直接输入时间")
+            ok = False
+        elif b <= a:
+            self.lbl_len.setText("结束时间必须晚于开始时间")
+            ok = False
+        else:
+            dur = self.win.engine.duration_ms()
+            if dur and b > dur + 500:
+                self.lbl_len.setText(f"结束时间超过了视频长度 ({fmt_ms(dur)})")
+                ok = False
+            else:
+                self.lbl_len.setText(f"片段长度 {fmt_ms(b - a)}")
+                ok = True
+        running = self.proc is not None
+        self.b_run.setEnabled(ok and not running and self.win.current >= 0)
+        self.b_preview.setEnabled(ok)
+
+    def output_dir(self) -> str:
+        d = self.win.settings.value("clip_dir", "")
+        if not d:
+            videos = QStandardPaths.writableLocation(QStandardPaths.MoviesLocation) or str(Path.home())
+            d = str(Path(videos) / "FrameSync 片段")
+        return d
+
+    def choose_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "选择片段保存位置", self.output_dir())
+        if d:
+            self.win.settings.setValue("clip_dir", d)
+            self.ed_dir.setText(d)
+
+    def choose_ffmpeg(self):
+        f, _ = QFileDialog.getOpenFileName(self, "选择 ffmpeg.exe", "", "ffmpeg (ffmpeg.exe);;程序 (*.exe)")
+        if f:
+            self.win.settings.setValue("ffmpeg_path", f)
+            self.refresh()
+
+    # ---------------------------------------------------------------- preview
+    def toggle_preview(self, on):
+        a, b = parse_time(self.ed_start.text()), parse_time(self.ed_end.text())
+        if on and a is not None and b is not None and b > a:
+            self.win.engine.set_ab_loop(a, b)
+            self.b_preview.setText("停止预览")
+        else:
+            self.win.engine.set_ab_loop(None, None)
+            self.b_preview.setText("循环预览")
+
+    # ---------------------------------------------------------------- export
+    def run(self):
+        w = self.win
+        a, b = parse_time(self.ed_start.text()), parse_time(self.ed_end.text())
+        if not (0 <= w.current < len(w.playlist)) or a is None or b is None or b <= a:
+            return
+        ff = find_ffmpeg(w.settings.value("ffmpeg_path", ""))
+        if not ff:
+            self.lbl_status.setText("未找到 ffmpeg，请点击“选择 ffmpeg.exe…”。")
+            return
+        src = w.playlist[w.current]
+        precise = self.rb_precise.isChecked()
+        ext = ".mp4" if precise else (Path(src).suffix.lower() if Path(src).suffix.lower() in COPY_FRIENDLY_EXTS
+                                      else ".mkv")
+        try:
+            self.out_path = next_output_path(Path(self.output_dir()), Path(src).stem, ext)
+        except (OSError, RuntimeError) as e:
+            self.lbl_status.setText(f"无法写入保存位置：{e}")
+            return
+        cmd = build_command(ff, src, str(self.out_path), a, b, precise)
+        self._dur = (b - a) * 1000  # microseconds
+        self._log = []
+        self.proc = QProcess(self)
+        self.proc.setProcessChannelMode(QProcess.SeparateChannels)
+        self.proc.readyReadStandardOutput.connect(self._on_progress)
+        self.proc.readyReadStandardError.connect(
+            lambda: self._log.append(bytes(self.proc.readAllStandardError()).decode("utf-8", "replace")))
+        self.proc.finished.connect(self._on_finished)
+        # (Qt starts console programs with CREATE_NO_WINDOW when the app has no console: no ffmpeg window)
+        self.progress.setValue(0)
+        self.progress.show()
+        for b_ in (self.b_open, self.b_play):
+            b_.hide()
+        self.lbl_status.setText("正在截取…" if not precise else "正在重新编码，请稍候…")
+        self.b_run.setEnabled(False)
+        self.proc.start(cmd[0], cmd[1:])
+
+    def _on_progress(self):
+        text = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
+        for m in re.finditer(r"out_time_(?:us|ms)=(\d+)", text):
+            if self._dur > 0:
+                self.progress.setValue(min(1000, int(int(m.group(1)) / self._dur * 1000)))
+
+    def _on_finished(self, code, _status):
+        ok = code == 0 and self.out_path and self.out_path.exists() and self.out_path.stat().st_size > 0
+        self.proc = None
+        self.progress.setValue(1000 if ok else 0)
+        if ok:
+            self.lbl_status.setText(f"完成：{self.out_path}")
+            for b_ in (self.b_open, self.b_play):
+                b_.show()
+            self.win.show_osd(f"Clip saved: {self.out_path.name}", 2500)
+        else:
+            tail = "".join(self._log)[-600:].strip()
+            self.lbl_status.setText("截取失败。" + (f"\n{tail}" if tail else ""))
+            if self.out_path and self.out_path.exists() and self.out_path.stat().st_size == 0:
+                try:
+                    self.out_path.unlink()
+                except OSError:
+                    pass
+        self._times_changed()
+
+    def open_folder(self):
+        if self.out_path:
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(str(self.out_path))])
+
+    def play_clip(self):
+        if self.out_path and self.out_path.exists():
+            self.win.add_paths([str(self.out_path)])
+
+    def closeEvent(self, e):
+        if self.b_preview.isChecked():
+            self.b_preview.setChecked(False)
+        super().closeEvent(e)

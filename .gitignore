@@ -1,0 +1,14 @@
+# unpacked from vendor/ on first use (over GitHub's 100 MB file limit)
+/lib/
+
+# build output (installers are attached to GitHub releases)
+/installer/
+/build/
+/dist/
+*.spec
+
+# exported player settings contain private file paths
+*.reg
+
+__pycache__/
+.venv/
