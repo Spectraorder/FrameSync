@@ -50,9 +50,15 @@ A clean video player for Windows that switches your monitor's refresh rate to ma
 | C | Open the clip panel |
 | Ctrl+O, Ctrl+Shift+O | Add files, add a folder |
 
+## Requirements
+
+- Windows 10 or 11, 64-bit
+- An NVIDIA, AMD or Intel graphics driver with Vulkan support (any recent one has it)
+- [FFmpeg](https://ffmpeg.org), only if you want to export clips
+
 ## Installing
 
-Run the installer from the [releases page](../../releases/latest). It needs no administrator rights. Your graphics driver must include Vulkan support, which any recent NVIDIA, AMD or Intel driver does. Running a newer installer updates the existing copy in place and keeps your settings and playlist.
+Run the installer from the [releases page](../../releases/latest). It needs no administrator rights. Running a newer installer updates the existing copy in place and keeps your settings and playlist.
 
 The installer is not code-signed, so Windows SmartScreen may warn you the first time. Choose **More info → Run anyway** if you trust this download.
 
