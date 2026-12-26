@@ -83,9 +83,10 @@ class NativeFullscreen:
     def active(self):
         return self.saved is not None
 
-    def enter(self, hwnd: int) -> bool:
+    def enter(self, window) -> bool:
         if self.saved:
             return True
+        hwnd = int(window.winId())
         h = wintypes.HWND(hwnd)
         style = user32.GetWindowLongPtrW(h, GWL_STYLE)
         ex = user32.GetWindowLongPtrW(h, GWL_EXSTYLE)

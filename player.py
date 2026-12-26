@@ -2,9 +2,9 @@
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from PySide6.QtCore import (QPropertyAnimation, QSize, QEasingCurve, QEvent, QPointF, QVariantAnimation, QRectF, QSettings, Qt, QTimer)
@@ -21,17 +21,24 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QLineEdit, QComboBox, QGraphics
 
 import display_mode as dm
 import i18n
+import icons
 from i18n import tr
-from win_fullscreen import NativeFullscreen
 from mpv_engine import MpvEngine
 from clipper import ClipDialog, fmt_ms
 from subtitles import SUB_EXTS, find_external_subs
+import selftest
 from single_instance import InstanceServer, hand_off, server_name
+from osinfo import IS_LINUX, IS_MAC, IS_WIN, SUBTITLE_FONT, open_folder, show_in_folder, ui_family, ui_points
 from updater import Updater
+
+if IS_WIN:
+    from win_fullscreen import NativeFullscreen
+else:
+    from qt_fullscreen import QtFullscreen as NativeFullscreen
 
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".m2ts",
               ".mts", ".mpg", ".mpeg", ".3gp", ".rmvb", ".vob", ".ogv"}
-# Windows icon-font glyphs (Segoe Fluent Icons on Win11, MDL2 Assets on Win10)
+# Windows icon-font glyphs (Segoe Fluent Icons on Win11, MDL2 Assets on Win10); elsewhere icons.py draws them
 IC = dict(play="\ue768", pause="\ue769", prev="\ue892", next="\ue893", vol="\ue767", mute="\ue74f",
           gear="\ue713", list="\ue8fd", full="\ue740", folder="\ue8b7", add="\ue710", trash="\ue74d",
           close="\ue711", check="\ue73e", down="\ue70d", left="\ue76b", right="\ue76c", exitfull="\ue73f", cut="\ue8c6")
@@ -66,10 +73,10 @@ def style_title_bar(hwnd: int, caption="#141416", text="#c8c8d0", border="#2a2a3
         pass
 
 
-def make_icon() -> QIcon:
+def make_icon(sizes=(16, 24, 32, 48, 64, 128, 256)) -> QIcon:
     """App icon: gradient tile + play triangle inside a 'sync' arc (frame-rate matching)."""
     icon = QIcon()
-    for size in (16, 24, 32, 48, 64, 128, 256):
+    for size in sizes:
         pm = QPixmap(size, size)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
@@ -109,10 +116,13 @@ def make_icon() -> QIcon:
 
 def draw_glyph(p: QPainter, ch: str, center: QPointF, px: float, color):
     """Draw an icon-font glyph centred on its actual ink bounds (fonts don't centre glyphs reliably)."""
-    f = icon_font(10)
-    f.setPixelSize(max(1, round(px)))
-    path = QPainterPath()
-    path.addText(0, 0, f, ch)
+    if IS_WIN:
+        f = icon_font(10)
+        f.setPixelSize(max(1, round(px)))
+        path = QPainterPath()
+        path.addText(0, 0, f, ch)
+    else:
+        path = icons.path(next(name for name, c in IC.items() if c == ch), px)
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     p.translate(center - path.boundingRect().center())
@@ -145,7 +155,7 @@ def set_glyph(btn, ch: str, px: float = 16, normal="#b8b8c0", hover="#ffffff", b
 
 def style_sheet() -> str:
     """STYLE_SHEET with its arrow images. Qt style sheets only take images as files, so draw them once."""
-    css = STYLE_SHEET
+    css = STYLE_SHEET if IS_WIN else STYLE_SHEET.replace("'Segoe UI'", f"'{ui_family()}'")
     try:
         folder = Path(tempfile.gettempdir()) / "FrameSyncPlayer"
         folder.mkdir(exist_ok=True)
@@ -190,7 +200,7 @@ class OsdText(QGraphicsItem):
     def __init__(self):
         super().__init__()
         self._text, self._path, self._rect = "", QPainterPath(), QRectF()
-        self.font = QFont("Microsoft YaHei UI")
+        self.font = QFont(ui_family())
         self.font.setPixelSize(20)
         self.font.setBold(True)
         self.setZValue(20)
@@ -224,6 +234,12 @@ class OsdText(QGraphicsItem):
         p.fillPath(self._path, QColor("#ffffff"))
 
 
+def use_modern_gl(fmt: QSurfaceFormat):
+    """macOS gives OpenGL 2.1 unless asked, too old for mpv's better scalers."""
+    fmt.setVersion(4, 1)
+    fmt.setProfile(QSurfaceFormat.CoreProfile)
+
+
 class VideoView(QGraphicsView):
     """Video is drawn on the GPU as the view background; subtitles/OSD are scene items on top."""
 
@@ -233,6 +249,8 @@ class VideoView(QGraphicsView):
         fmt = QSurfaceFormat()
         fmt.setSamples(4)          # smooth subtitle outlines on the GL paint engine
         fmt.setSwapInterval(1)     # vsync
+        if IS_MAC:
+            use_modern_gl(fmt)
         gl.setFormat(fmt)
         self.setViewport(gl)
         self.gl = gl
@@ -517,11 +535,11 @@ class PlaylistDelegate(QStyledItemDelegate):
     def __init__(self, win: "Player"):
         super().__init__(win.list)
         self.win = win
-        self.f_title = QFont("Microsoft YaHei UI")
+        self.f_title = QFont(ui_family())
         self.f_title.setPixelSize(13)
         self.f_title_b = QFont(self.f_title)
         self.f_title_b.setBold(True)
-        self.f_meta = QFont("Microsoft YaHei UI")
+        self.f_meta = QFont(ui_family())
         self.f_meta.setPixelSize(11)
 
     def sizeHint(self, opt, idx):
@@ -622,7 +640,7 @@ class PlaylistDelegate(QStyledItemDelegate):
 
 
 # ----------------------------------------------------------------------------- main window
-DEFAULT_STYLE = {"family": "Microsoft YaHei", "size": 52, "bold": True, "color": "#ffffff",
+DEFAULT_STYLE = {"family": SUBTITLE_FONT, "size": 52, "bold": True, "color": "#ffffff",
                  "outline_color": "#000000", "outline": 2.5, "margin": 6,
                  "align_y": "bottom", "align_x": "center", "margin_x": 3,
                  "background": False, "back_color": "#000000", "back_opacity": 60,
@@ -726,7 +744,9 @@ class Player(QMainWindow):
         self._right_held = False
         self._hold_timer = QTimer(self, singleShot=True, interval=300, timeout=self._start_fast_forward)
         self._fs = False
+        self._fs_toggled = 0.0
         self._native_fs = NativeFullscreen()
+        self._fs_sync = QTimer(self, singleShot=True, interval=1000, timeout=self._follow_window_state)
         self.info = {"fps": 0.0}
         self._loading = False
         self._was_playing = False
@@ -764,7 +784,7 @@ class Player(QMainWindow):
         self.osd_timer = QTimer(self, singleShot=True, timeout=lambda: self.osd.setText(""))
         self.hint = QGraphicsSimpleTextItem(tr("Drop videos or a folder here, or click “Open folder” on the right"))
         self.hint.setBrush(QColor("#666"))
-        self.hint.setFont(QFont("Microsoft YaHei", 14))
+        self.hint.setFont(QFont("Microsoft YaHei" if IS_WIN else ui_family(), ui_points(14)))
         self.view.scene().addItem(self.hint)
 
         self._build_controls()
@@ -1200,7 +1220,7 @@ class Player(QMainWindow):
             m.addAction(tr("Expand all"), lambda: [self.set_folder_collapsed(str(Path(x).parent), False) for x in self.playlist])
             m.addSeparator()
             m.addAction(tr("Remove this folder from the list"), lambda: self.remove_folder(folder))
-            m.addAction(tr("Open in File Explorer"), lambda: subprocess.Popen(["explorer", os.path.normpath(folder)]))
+            m.addAction(tr("Open in File Explorer"), lambda: open_folder(folder))
         else:
             row = it.data(ROLE_VAL)
             m.addAction(tr("Play"), lambda: self.play_index(row))
@@ -1208,7 +1228,7 @@ class Player(QMainWindow):
             done = self.watch.get(self.playlist[row], {}).get("done")
             m.addAction(tr("Mark as not watched") if done else tr("Mark as watched"), lambda: self.set_watched(row, not done))
             m.addAction(tr("Show in File Explorer"),
-                        lambda: subprocess.Popen(["explorer", "/select,", os.path.normpath(self.playlist[row])]))
+                        lambda: show_in_folder(self.playlist[row]))
         m.addSeparator()
         m.addAction(tr("Clear list"), self.clear_playlist)
         m.exec(self.list.mapToGlobal(pos))
@@ -1391,7 +1411,7 @@ class Player(QMainWindow):
             self.engine.set_display_fps(hz)
 
     def _device(self):
-        return dm.device_for_window(int(self.winId()))
+        return dm.device_for_window(self)
 
     def sync_display(self, fps: float) -> int:
         """Switch refresh rate to match fps. Returns ms to wait before starting playback."""
@@ -1461,6 +1481,7 @@ class Player(QMainWindow):
         u.ready.connect(self._on_update_ready)
         u.upToDate.connect(lambda: self._update_reply(tr("This is the latest version ({0})").format(u.version)))
         u.failed.connect(lambda e: self._update_failed(e))
+        u.installedNow.connect(self._on_package_installed)
 
     def _update_reply(self, text):
         """Results are shown only if the user asked; background checks stay quiet."""
@@ -1490,14 +1511,17 @@ class Player(QMainWindow):
             return
         self.b_update.setEnabled(True)
         self.b_update.setText(tr("Version {0} is ready · Update now").format(version))
-        self.b_update.setToolTip(tr("Otherwise it is installed when you close the player"))
+        self.b_update.setToolTip("" if IS_LINUX else tr("Otherwise it is installed when you close the player"))
         self.b_update.show()
 
     def _update_failed(self, error):
         asked = self._update_asked or self._update_wanted
         self._update_asked = self._update_wanted = False
-        if self.updater.release and not self.updater.setup and self.b_update.isVisible():
-            self._on_update_available(self.updater.release[0])  # offer it again
+        if self.updater.release and self.b_update.isVisible():  # offer it again
+            if self.updater.setup:
+                self._on_update_ready(self.updater.release[0])
+            else:
+                self._on_update_available(self.updater.release[0])
         if asked:
             self.show_osd(tr("Couldn't update: {0}").format(error), 5000)
 
@@ -1514,12 +1538,21 @@ class Player(QMainWindow):
 
     def _install_update(self):
         self._update_wanted = False
-        if self.updater.install(relaunch=True):
+        if IS_LINUX:  # asks for the password first; the player closes once the package is installed
+            self.b_update.setEnabled(False)
+            self.b_update.setText(tr("Installing the update…"))
+            self._update_wanted = True  # report it if this fails or is cancelled
+            self.updater.install_package()
+        elif self.updater.install(relaunch=True):
             self._update_started = True
             self.close()
         else:
             self._update_wanted = True  # tells _update_failed to report it
             self._update_failed(tr("the installer could not be started"))
+
+    def _on_package_installed(self):
+        self._update_started = True
+        self.close()
 
     def _on_language(self, code):
         self.settings.setValue("language", code)
@@ -1539,11 +1572,15 @@ class Player(QMainWindow):
 
     def show_modes(self):
         dev = self._device()
-        cur = dm.current_mode(dev)
+        try:
+            cur = dm.current_mode(dev)
+        except OSError as e:
+            self.show_osd(str(e), 5000)
+            return
         rates = sorted({m.hz for m in dm.list_modes(dev) if (m.width, m.height) == (cur.width, cur.height)})
         fps = self.info.get("fps") or 0
         best = dm.choose_mode(fps, dev, self.act_low.isChecked()) if fps else None
-        msg = (tr("Monitor: {0}\nNow: {1}\nRefresh rates at this resolution: {2}").format(dev, cur, ', '.join(f'{r}Hz' for r in rates))
+        msg = (tr("Monitor: {0}\nNow: {1}\nRefresh rates at this resolution: {2}").format(dm.device_name(dev), cur, ', '.join(f'{r}Hz' for r in rates))
                + (tr("\n\nThis video: {0:.3f} fps → best match {1} Hz").format(fps, best.hz) if best else ""))
         d = QDialog(self)
         d.setWindowTitle(tr("Display mode"))
@@ -1704,7 +1741,7 @@ class Player(QMainWindow):
             if not self.engine.is_playing():
                 self.engine.play()
             self.osd_timer.stop()
-            self.osd.setText("2x \u25b6\u25b6")
+            self.osd.setText("2x \u25b6\u25b6" if IS_WIN else "2x \u00bb")
 
     def _right_key(self, pressed):
         if pressed:
@@ -1753,18 +1790,37 @@ class Player(QMainWindow):
             self.set_playlist_open(not self._list_open)
 
     def toggle_fullscreen(self):
+        self._fs_toggled = time.monotonic()
         if self._fs:
             self.exit_fullscreen()
         else:
-            self._fs = True
-            self.playlist_panel.hide()
-            self.edge.hide()
-            set_glyph(self.b_full, IC["exitfull"])
-            self._set_controls_overlay(True)
-            if not self._native_fs.enter(int(self.winId())):
+            self._enter_fullscreen_layout()
+            if not self._native_fs.enter(self):
                 self.showFullScreen()  # fallback if the native path is unavailable
-            self._last_cursor = QCursor.pos()
-            self.hide_timer.start()
+
+    def _enter_fullscreen_layout(self):
+        self._fs = True
+        self.playlist_panel.hide()
+        self.edge.hide()
+        set_glyph(self.b_full, IC["exitfull"])
+        self._set_controls_overlay(True)
+        self._last_cursor = QCursor.pos()
+        self.hide_timer.start()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if not IS_WIN and e.type() == QEvent.WindowStateChange and hasattr(self, "_fs_sync"):
+            self._fs_sync.start()  # once the system's own animation is over
+
+    def _follow_window_state(self):
+        """macOS and Linux can change fullscreen without us, e.g. with the green window button."""
+        if time.monotonic() - self._fs_toggled < 5:  # our own change may still be on its way
+            self._fs_sync.start()
+            return
+        if self.isFullScreen() and not self._fs:
+            self._enter_fullscreen_layout()
+        elif self._fs and not self.isFullScreen() and not self.isMinimized():
+            self.exit_fullscreen()
 
     def _set_controls_overlay(self, on):
         """Fullscreen: the control bar floats over the video (no relayout) and can fade out."""
@@ -1821,6 +1877,7 @@ class Player(QMainWindow):
     def exit_fullscreen(self):
         if self._fs:
             self._fs = False
+            self._fs_toggled = time.monotonic()
             self.hide_timer.stop()
             self._set_controls_overlay(False)
             if not self._native_fs.exit():  # restores saved style + rect in one step (no flash)
@@ -1904,29 +1961,63 @@ class Player(QMainWindow):
         super().closeEvent(e)
 
 
+class App(QApplication):
+    """macOS hands over files (double-click, drop on the Dock icon) as events, not as arguments."""
+
+    def __init__(self, argv):
+        super().__init__(argv)
+        self.waiting = []    # files that arrived before the window existed
+        self.open_files = None
+
+    def event(self, e):
+        if e.type() == QEvent.FileOpen and e.file():
+            if self.open_files:
+                self.open_files([e.file()])
+            else:
+                self.waiting.append(e.file())
+            return True
+        return super().event(e)
+
+
 def main():
-    app = QApplication(sys.argv)
+    test = selftest.arguments(sys.argv)  # --self-test runs with its own settings
+    files = [] if test else sys.argv[1:]
+    if IS_MAC:  # the window must use the same OpenGL version as the video to show it
+        fmt = QSurfaceFormat.defaultFormat()
+        use_modern_gl(fmt)
+        QSurfaceFormat.setDefaultFormat(fmt)
+    app = App(sys.argv)
     app.setApplicationName("FrameSync Player")
+    if not IS_WIN:
+        app.setStyle("Fusion")  # the system styles don't mix well with our style sheet
+        app.styleHints().setColorScheme(Qt.ColorScheme.Dark)  # dark title bar
+        app.setDesktopFileName("framesync-player")
     # only one player per user: a second launch passes its files to the running one and exits
     pipe = server_name(os.environ.get("FRAMESYNC_PROFILE", "Player"))
-    if hand_off(pipe, sys.argv[1:]):
+    if hand_off(pipe, files):
         sys.exit(0)
     try:  # own taskbar identity so Windows shows our icon instead of python's
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("FrameSync.Player")
     except (AttributeError, OSError):
         pass
-    app.setWindowIcon(make_icon())
-    app.setFont(QFont("Microsoft YaHei UI", 10))
+    if not IS_MAC:  # there the Dock shows the icon of the app bundle
+        app.setWindowIcon(make_icon())
+    app.setFont(QFont(ui_family(), ui_points(10)))
     app.setStyleSheet(style_sheet())
     w = Player()
     w.instance_server = InstanceServer(pipe, w)
     w.instance_server.received.connect(w.open_from_other_launch)
     w.show()
-    w.updater.start()
-    w.restore_session()
-    if len(sys.argv) > 1:
-        w.add_paths(sys.argv[1:])
+    if test:
+        selftest.start(w, *test)
+    else:
+        w.updater.start()
+        w.restore_session()
+    files += app.waiting
+    app.open_files = w.open_from_other_launch
+    if files:
+        w.add_paths(files)
     sys.exit(app.exec())
 
 

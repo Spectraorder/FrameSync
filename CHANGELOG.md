@@ -2,6 +2,11 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
+## 2.5.0
+
+- FrameSync Player now also runs on macOS (15 or later, Apple silicon) and Ubuntu (24.04 or later). Both have the same features as on Windows, including refresh rate matching and updates. They are new and have been tested automatically, but not yet on many real computers.
+- Videos no longer play in slow motion on computers that are too slow to draw every screen refresh, for example without a graphics driver.
+
 ## 2.4.0
 
 - Automatic updates. New versions are downloaded in the background, checked, and installed when you close the player, or right away if you click the notice below the playlist. You can turn this off or check by hand in the settings menu.

@@ -4,10 +4,8 @@ Lossless mode mirrors the classic `ffmpeg -ss A -to B -i in -c copy out` (fast, 
 can snap to the previous keyframe). Precise mode re-encodes (H.264 + AAC) and cuts on the exact frame.
 Output files are numbered <video name>_01.<ext>, _02 ... and never overwrite anything.
 """
-import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QStandardPaths, Qt
@@ -15,6 +13,7 @@ from PySide6.QtWidgets import (QButtonGroup, QDialog, QFileDialog, QFormLayout, 
                                QProgressBar, QPushButton, QRadioButton, QVBoxLayout)
 
 from i18n import tr
+from osinfo import IS_WIN, show_in_folder
 
 COPY_FRIENDLY_EXTS = {".mp4", ".mkv", ".mov", ".m4v", ".webm", ".ts", ".m2ts", ".mts", ".avi", ".flv"}
 
@@ -50,7 +49,10 @@ def fmt_ms(ms: int) -> str:
 def find_ffmpeg(configured: str = "") -> str:
     if configured and Path(configured).is_file():
         return configured
-    return shutil.which("ffmpeg") or ""
+    found = shutil.which("ffmpeg")
+    if not found and not IS_WIN:  # apps started from the Dock don't get the terminal's PATH
+        found = shutil.which("ffmpeg", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
+    return found or ""
 
 
 def next_output_path(folder: Path, stem: str, ext: str) -> Path:
@@ -243,7 +245,8 @@ class ClipDialog(QDialog):
             self.ed_dir.setText(d)
 
     def choose_ffmpeg(self):
-        f, _ = QFileDialog.getOpenFileName(self, tr("Choose ffmpeg.exe"), "", tr("ffmpeg (ffmpeg.exe);;Programs (*.exe)"))
+        f, _ = QFileDialog.getOpenFileName(self, tr("Choose ffmpeg.exe"), "", 
+                                           tr("ffmpeg (ffmpeg.exe);;Programs (*.exe)") if IS_WIN else "")
         if f:
             self.win.settings.setValue("ffmpeg_path", f)
             self.refresh()
@@ -322,7 +325,7 @@ class ClipDialog(QDialog):
 
     def open_folder(self):
         if self.out_path:
-            subprocess.Popen(["explorer", "/select,", os.path.normpath(str(self.out_path))])
+            show_in_folder(str(self.out_path))
 
     def play_clip(self):
         if self.out_path and self.out_path.exists():

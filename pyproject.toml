@@ -1,7 +1,7 @@
 [project]
 name = "framesync"
-version = "2.4.0"
-description = "A clean Windows video player that matches your monitor's refresh rate to the video's frame rate"
+version = "2.5.0"
+description = "A clean video player that matches your monitor's refresh rate to the video's frame rate"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.12,<3.13"
@@ -20,4 +20,4 @@ dev = [
 [tool.uv]
 # an application, not a library: nothing to build or install into site-packages
 package = false
-environments = ["sys_platform == 'win32'"]
+environments = ["sys_platform == 'win32'", "sys_platform == 'darwin'", "sys_platform == 'linux'"]

@@ -1,4 +1,4 @@
-# Pushing a tag like v2.2.3 builds the installer and publishes it as a GitHub release.
+# Pushing a tag like v2.2.3 builds and checks the installers and publishes them as a GitHub release.
 name: Release
 
 on:
@@ -9,33 +9,30 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    runs-on: windows-latest
+  version:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
-
       - name: Check that the tag matches the version in pyproject.toml
-        shell: bash
         run: |
           version="$(uv version --short)"
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match version $version"; exit 1
           fi
 
-      - name: Install Inno Setup
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
 
-      - name: Build the installer
-        shell: bash
-        run: |
-          uv run --locked build.py
-          test -f installer/FrameSyncPlayer-Setup-"${GITHUB_REF_NAME#v}".exe
-
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { pattern: installer-*, path: installer, merge-multiple: true }
       - name: Publish the release
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -43,5 +40,7 @@ jobs:
           # release notes = this version's section of both changelogs
           section() { awk -v h="## $version" '$0 == h {on=1; next} /^## / {on=0} on' "$1"; }
           { echo "## English"; section CHANGELOG.md; echo "## 中文"; section CHANGELOG.zh-CN.md; } > notes.md
-          gh release create "$GITHUB_REF_NAME" "installer/FrameSyncPlayer-Setup-$version.exe" \
+          ls -l installer
+          test "$(ls installer | wc -l)" = 3
+          gh release create "$GITHUB_REF_NAME" installer/* \
             --title "FrameSync Player $version" --notes-file notes.md --verify-tag

@@ -5,24 +5,37 @@ To change text, edit it at the tr() call and here. To add a language, add anothe
 """
 from PySide6.QtCore import QLocale
 
+from osinfo import IS_LINUX, IS_MAC
+
 LANGUAGES = {"en": "English", "zh": "中文"}
 _lang = "en"
 
 
 def system_language() -> str:
-    """'zh' if Windows is shown in Chinese, otherwise 'en'."""
+    """'zh' if the system is shown in Chinese, otherwise 'en'."""
     langs = QLocale.system().uiLanguages()
     return "zh" if langs and langs[0].lower().startswith("zh") else "en"
 
 
 def set_language(code: str):
-    """code: 'en', 'zh', or anything else to follow Windows. Call before building the interface."""
+    """code: 'en', 'zh', or anything else to follow the system. Call before building the interface."""
     global _lang
     _lang = code if code in LANGUAGES else system_language()
 
 
+# the texts are written for Windows; these words differ elsewhere
+WORDS = (
+    {"File Explorer": "Finder", "资源管理器": "访达", "ffmpeg.exe": "ffmpeg", "older PC": "older Mac",
+     "Same as Windows": "Same as macOS", "Ctrl+Shift+": "⇧⌘", "Ctrl+": "⌘"} if IS_MAC else
+    {"File Explorer": "Files", "资源管理器": "文件管理器", "ffmpeg.exe": "ffmpeg",
+     "Same as Windows": "Same as the system"} if IS_LINUX else {})
+
+
 def tr(text: str) -> str:
-    return ZH.get(text, text) if _lang == "zh" else text
+    out = ZH.get(text, text) if _lang == "zh" else text
+    for word, local in WORDS.items():
+        out = out.replace(word, local)
+    return out
 
 
 ZH = {
@@ -352,6 +365,12 @@ ZH = {
         "更新失败：{0}",
     "Downloading the update…":
         "正在下载更新…",
+    "Installing the update…":
+        "正在安装更新…",
+    "the installation was cancelled or failed":
+        "安装已取消或失败",
+    "This desktop doesn't let apps change the refresh rate":
+        "当前桌面环境不支持切换刷新率",
     "the installer could not be started":
         "无法启动安装程序",
 }

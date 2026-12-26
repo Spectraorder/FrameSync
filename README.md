@@ -2,11 +2,17 @@
 
 **English** | [中文](README.zh-CN.md)
 
-A clean video player for Windows that switches your monitor's refresh rate to match the frame rate of the video, so 24 fps film plays without judder. Playback is powered by [mpv](https://mpv.io).
+A clean video player for Windows, macOS and Ubuntu that switches your monitor's refresh rate to match the frame rate of the video, so 24 fps film plays without judder. Playback is powered by [mpv](https://mpv.io).
 
-**[Download the latest installer](../../releases/latest)** (Windows 10/11, 64-bit)
+**[Download the latest version](../../releases/latest)**
 
-The interface is available in English and Chinese. It follows the language of Windows, and you can change it in the settings menu (⚙ → Language).
+| System | File |
+|---|---|
+| Windows 10 / 11, 64-bit | `FrameSyncPlayer-Setup-….exe` |
+| macOS 15 or later, Apple silicon (M1 and newer) | `FrameSyncPlayer-…-macOS-arm64.dmg` |
+| Ubuntu 24.04 or later, 64-bit Intel/AMD | `framesync-player_…_amd64.deb` |
+
+The interface is available in English and Chinese. It follows the language of your system, and you can change it in the settings menu (⚙ → Language).
 
 ## Features
 
@@ -33,9 +39,11 @@ The interface is available in English and Chinese. It follows the language of Wi
 **Clips**
 - Mark a start and end while watching and export the section
 - Lossless (stream copy) or frame-exact (re-encoded to H.264)
-- Needs [FFmpeg](https://ffmpeg.org) on your `PATH`, or pick `ffmpeg.exe` in the clip panel
+- Needs [FFmpeg](https://ffmpeg.org) on your `PATH`, or pick it in the clip panel
 
 ## Shortcuts
+
+On a Mac, use ⌘ instead of Ctrl.
 
 | Key | Action |
 |---|---|
@@ -55,33 +63,42 @@ The interface is available in English and Chinese. It follows the language of Wi
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit
-- An NVIDIA, AMD or Intel graphics driver with Vulkan support (any recent one has it)
-- [FFmpeg](https://ffmpeg.org), only if you want to export clips
+- **Windows** 10 or 11, 64-bit, with an NVIDIA, AMD or Intel graphics driver that supports Vulkan (any recent one does)
+- **macOS** 15 or later on a Mac with Apple silicon
+- **Ubuntu** 24.04 or later, 64-bit Intel/AMD. Refresh rate matching works on GNOME, Ubuntu's standard desktop, and on X11 desktops
+- [FFmpeg](https://ffmpeg.org), only if you want to export clips (`brew install ffmpeg` on a Mac; the Ubuntu package installs it)
+
+The macOS and Ubuntu versions are new. They are tested automatically on GitHub's machines, which have no real monitor, so please [report](../../issues) anything odd, above all with switching the refresh rate.
 
 ## Installing
 
-Run the installer from the [releases page](../../releases/latest). It needs no administrator rights.
+**Windows:** run the installer. It needs no administrator rights. It is not code-signed, so SmartScreen may warn you the first time. Choose **More info → Run anyway** if you trust this download.
 
-The player keeps itself up to date: it looks for a new release on GitHub once a day, downloads it in the background and installs it when you close the player. To turn this off, use ⚙ → Update automatically. Running a newer installer yourself also works. Settings and playlist are kept.
+**macOS:** open the disk image and drag FrameSync Player to Applications. The app is not signed with an Apple developer certificate, so macOS blocks it the first time. If you trust this download, open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 
-The installer is not code-signed, so Windows SmartScreen may warn you the first time. Choose **More info → Run anyway** if you trust this download.
+**Ubuntu:** open the `.deb` file with App Center, or run this in the folder you downloaded it to:
+
+```
+sudo apt install ./framesync-player_*_amd64.deb
+```
+
+The player keeps itself up to date: it looks for a new release on GitHub once a day, downloads it in the background and installs it when you close the player. On Ubuntu it shows a notice instead, because installing needs your password. To turn this off, use ⚙ → Update automatically. Installing a newer version yourself also works. Settings and playlist are kept.
 
 ## Running from source
 
-You need Windows 10 or 11 and [uv](https://docs.astral.sh/uv/), which installs Python and the dependencies the first time:
+You need [uv](https://docs.astral.sh/uv/), which installs Python and the dependencies the first time. On a Mac also run `brew install mpv`, on Ubuntu `sudo apt install libmpv2`. Then:
 
 ```
 uv run player.py
 ```
 
-To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run:
+To build the installer for the system you are on (on Windows this needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)):
 
 ```
 uv run build.py
 ```
 
-The result is written to `installer/`. Pushing a tag such as `v2.2.3` builds the installer on GitHub and publishes it as a release.
+The result is written to `installer/`. Pushing a tag such as `v2.5.0` builds and checks all three on GitHub and publishes them as a release.
 
 ### Project layout
 
@@ -89,18 +106,23 @@ The result is written to `installer/`. Pushing a tag such as `v2.2.3` builds the
 |---|---|
 | `player.py` | Main window, playlist, controls, subtitle settings |
 | `mpv_engine.py` | Wrapper around libmpv, rendering into a Qt OpenGL view |
-| `libmpv.py`, `vendor/` | The mpv library, unpacked on first use |
-| `display_mode.py` | Refresh rate detection and switching |
-| `win_fullscreen.py` | Borderless fullscreen |
+| `libmpv.py`, `vendor/` | Finds the mpv library (on Windows, unpacks it on first use) |
+| `display_mode.py` | Chooses the refresh rate |
+| `display_win.py`, `display_mac.py`, `display_linux.py` | Read and switch it on each system |
+| `win_fullscreen.py`, `qt_fullscreen.py` | Fullscreen on Windows, and elsewhere |
+| `osinfo.py`, `icons.py` | Fonts, file manager and icons on each system |
 | `clipper.py` | Clip export with FFmpeg |
 | `subtitles.py` | Finds external subtitle files |
 | `updater.py` | Automatic updates from GitHub releases |
 | `i18n.py` | Interface text in English and Chinese |
 | `single_instance.py` | Hands files to the window that is already open |
-| `build.py`, `installer.iss` | Packaging with PyInstaller and Inno Setup |
+| `build.py`, `installer.iss` | Packaging for each system |
+| `selftest.py`, `tests/` | Checks of the packaged app |
+
+`--self-test VIDEO REPORT.json` plays a video, tries the main functions and writes a report. GitHub runs it on every system before a release.
 
 Set the environment variable `FRAMESYNC_PROFILE` to any name to run with separate settings, which is useful for testing.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). The installer bundles third-party software; see [THIRD_PARTY.md](THIRD_PARTY.md).
+[GPL-3.0-or-later](LICENSE). The installers bundle third-party software; see [THIRD_PARTY.md](THIRD_PARTY.md).
