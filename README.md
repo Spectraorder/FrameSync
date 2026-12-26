@@ -1,10 +1,12 @@
 # FrameSync Player
 
+**English** | [中文](README.zh-CN.md)
+
 A clean video player for Windows that switches your monitor's refresh rate to match the frame rate of the video, so 24 fps film plays without judder. Playback is powered by [mpv](https://mpv.io).
 
 **[Download the latest installer](../../releases/latest)** (Windows 10/11, 64-bit)
 
-> The app's interface is currently in Chinese.
+The interface is available in English and Chinese. It follows the language of Windows, and you can change it in the settings menu (⚙ → Language).
 
 ## Features
 
@@ -90,6 +92,7 @@ The result is written to `installer/`. Pushing a tag such as `v2.2.3` builds the
 | `win_fullscreen.py` | Borderless fullscreen |
 | `clipper.py` | Clip export with FFmpeg |
 | `subtitles.py` | Finds external subtitle files |
+| `i18n.py` | Interface text in English and Chinese |
 | `single_instance.py` | Hands files to the window that is already open |
 | `build.py`, `installer.iss` | Packaging with PyInstaller and Inno Setup |
 

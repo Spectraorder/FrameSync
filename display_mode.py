@@ -3,6 +3,8 @@ import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
 
+from i18n import tr
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
 ENUM_CURRENT_SETTINGS = -1
@@ -109,7 +111,7 @@ def current_mode(device: str) -> Mode:
     dm = DEVMODEW()
     dm.dmSize = ctypes.sizeof(DEVMODEW)
     if not user32.EnumDisplaySettingsW(device, ENUM_CURRENT_SETTINGS, ctypes.byref(dm)):
-        raise OSError(f"无法读取 {device} 的当前显示模式")
+        raise OSError(tr("Can't read the current display mode of {0}").format(device))
     return _devmode_to_mode(dm)
 
 

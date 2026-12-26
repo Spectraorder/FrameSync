@@ -4,10 +4,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import (QPropertyAnimation, QSize, QEasingCurve, QEvent, QPointF, QVariantAnimation, QRectF, QSettings, Qt, QTimer)
-from PySide6.QtGui import (QAction, QColor, QCursor, QGuiApplication, QIcon, QLinearGradient, QPixmap, QFont, QFontDatabase, QFontMetricsF, QKeySequence, QPainter, QPainterPath,
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QCursor, QGuiApplication, QIcon, QLinearGradient, QPixmap, QFont, QFontDatabase, QFontMetricsF, QKeySequence, QPainter, QPainterPath,
                            QPen, QShortcut)
 from PySide6.QtCore import QLocale
 from PySide6.QtGui import QSurfaceFormat
@@ -19,6 +20,8 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QLineEdit, QComboBox, QGraphics
                                QSizePolicy, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget)
 
 import display_mode as dm
+import i18n
+from i18n import tr
 from win_fullscreen import NativeFullscreen
 from mpv_engine import MpvEngine
 from clipper import ClipDialog, fmt_ms
@@ -137,6 +140,28 @@ def set_glyph(btn, ch: str, px: float = 16, normal="#b8b8c0", hover="#ffffff", b
     btn.setIconSize(QSize(box, box))
     btn.setAutoRaise(True)
     btn.setToolButtonStyle(Qt.ToolButtonIconOnly)
+
+
+def style_sheet() -> str:
+    """STYLE_SHEET with its arrow images. Qt style sheets only take images as files, so draw them once."""
+    css = STYLE_SHEET
+    try:
+        folder = Path(tempfile.gettempdir()) / "FrameSyncPlayer"
+        folder.mkdir(exist_ok=True)
+    except OSError:
+        return css  # no arrows, but the player still starts
+    for name, points in (("ARROW_UP", ((4, 26), (20, 10), (36, 26))), ("ARROW_DOWN", ((4, 14), (20, 30), (36, 14)))):
+        pm = QPixmap(40, 40)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#c8c8d0"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolyline([QPointF(x, y) for x, y in points])
+        p.end()
+        file = folder / f"{name.lower()}.png"
+        pm.save(str(file))
+        css = css.replace(name, f'"{file.as_posix()}"')
+    return css
 
 
 def natural_key(s: str):
@@ -310,7 +335,7 @@ class ColorButton(QPushButton):
         self._refresh()
 
     def _pick(self):
-        c = QColorDialog.getColor(self.color, self, "选择颜色")
+        c = QColorDialog.getColor(self.color, self, tr("Choose a color"))
         if c.isValid():
             self.color = c
             self._refresh()
@@ -323,7 +348,7 @@ class SubtitleSettingsDialog(QDialog):
     def __init__(self, win: "Player"):
         super().__init__(win)
         self.win = win
-        self.setWindowTitle("字幕设置")
+        self.setWindowTitle(tr("Subtitle settings"))
         self.setMinimumWidth(420)
         form = QFormLayout(self)
         form.setVerticalSpacing(8)
@@ -334,60 +359,60 @@ class SubtitleSettingsDialog(QDialog):
             form.addRow(lbl)
 
         # text
-        section("文字")
+        section(tr("Text"))
         self.font_box = QFontComboBox()
         self.size = QSpinBox(minimum=10, maximum=200, suffix=" px (1080p)")
-        self.bold = QCheckBox("粗体")
+        self.bold = QCheckBox(tr("Bold"))
         self.color = ColorButton(QColor("#ffffff"), self.apply)
-        form.addRow("字体", self.font_box)
-        form.addRow("字号", self.size)
+        form.addRow(tr("Font"), self.font_box)
+        form.addRow(tr("Size"), self.size)
         form.addRow("", self.bold)
-        form.addRow("文字颜色", self.color)
+        form.addRow(tr("Text color"), self.color)
 
         # outline & background
-        section("描边与背景")
+        section(tr("Outline and background"))
         self.ocolor = ColorButton(QColor("#000000"), self.apply)
         self.outline = QDoubleSpinBox(minimum=0, maximum=10, singleStep=0.5)
-        self.background = QCheckBox("显示背景框 (亮画面上更易读)")
+        self.background = QCheckBox(tr("Show a background box (easier to read on bright scenes)"))
         self.bcolor = ColorButton(QColor("#000000"), self.apply)
-        self.bopacity = QSpinBox(minimum=0, maximum=100, singleStep=10, suffix=" % 不透明")
+        self.bopacity = QSpinBox(minimum=0, maximum=100, singleStep=10, suffix=tr(" % opaque"))
         brow = QHBoxLayout()
         brow.addWidget(self.bcolor)
         brow.addWidget(self.bopacity, 1)
-        form.addRow("描边颜色", self.ocolor)
-        form.addRow("描边粗细", self.outline)
+        form.addRow(tr("Outline color"), self.ocolor)
+        form.addRow(tr("Outline width"), self.outline)
         form.addRow("", self.background)
-        form.addRow("背景框", brow)
+        form.addRow(tr("Background box"), brow)
 
         # position
-        section("位置")
+        section(tr("Position"))
         self.align_y = QComboBox()
-        self.align_y.addItem("底部", "bottom")
-        self.align_y.addItem("顶部", "top")
-        self.margin = QSpinBox(minimum=0, maximum=80, suffix=" % (画面高度)")
+        self.align_y.addItem(tr("Bottom"), "bottom")
+        self.align_y.addItem(tr("Top"), "top")
+        self.margin = QSpinBox(minimum=0, maximum=80, suffix=tr(" % of picture height"))
         self.align_x = QComboBox()
-        self.align_x.addItem("居中", "center")
-        self.align_x.addItem("靠左", "left")
-        self.align_x.addItem("靠右", "right")
-        self.margin_x = QSpinBox(minimum=0, maximum=45, suffix=" % (画面宽度)")
-        self.margin_x.setToolTip("字幕与左/右边缘的距离 (靠左或靠右时生效)")
-        form.addRow("垂直位置", self.align_y)
-        form.addRow("距上/下边缘", self.margin)
-        form.addRow("水平对齐", self.align_x)
-        form.addRow("距左/右边缘", self.margin_x)
+        self.align_x.addItem(tr("Center"), "center")
+        self.align_x.addItem(tr("Left"), "left")
+        self.align_x.addItem(tr("Right"), "right")
+        self.margin_x = QSpinBox(minimum=0, maximum=45, suffix=tr(" % of picture width"))
+        self.margin_x.setToolTip(tr("Distance from the left or right edge (when aligned left or right)"))
+        form.addRow(tr("Vertical position"), self.align_y)
+        form.addRow(tr("Distance from top/bottom"), self.margin)
+        form.addRow(tr("Horizontal alignment"), self.align_x)
+        form.addRow(tr("Distance from left/right"), self.margin_x)
 
         # timing
-        section("时间")
-        self.delay = QDoubleSpinBox(minimum=-600, maximum=600, singleStep=0.05, decimals=2, suffix=" 秒")
-        self.delay.setToolTip("正数 = 字幕延后显示，负数 = 提前显示")
-        form.addRow("字幕延迟", self.delay)
+        section(tr("Timing"))
+        self.delay = QDoubleSpinBox(minimum=-600, maximum=600, singleStep=0.05, decimals=2, suffix=tr(" s"))
+        self.delay.setToolTip(tr("Positive = subtitles later, negative = earlier"))
+        form.addRow(tr("Subtitle delay"), self.delay)
         steps = QHBoxLayout()
         steps.setSpacing(4)
         for label, d in (("−1s", -1.0), ("−0.1s", -0.1), ("+0.1s", 0.1), ("+1s", 1.0)):
             b = QPushButton(label)
             b.clicked.connect(lambda _=False, d=d: self.delay.setValue(round(self.delay.value() + d, 2)))
             steps.addWidget(b)
-        reset = QPushButton("归零")
+        reset = QPushButton(tr("Reset"))
         reset.clicked.connect(lambda: self.delay.setValue(0))
         steps.addWidget(reset)
         form.addRow("", steps)
@@ -397,14 +422,14 @@ class SubtitleSettingsDialog(QDialog):
         form.addRow("", self.delay_note)
 
         # advanced
-        section("高级")
-        self.ass_override = QCheckBox("ASS 特效字幕也使用以上样式和位置")
-        self.ass_override.setToolTip("ASS 字幕自带字体与排版；勾选后强制使用这里的设置")
+        section(tr("Advanced"))
+        self.ass_override = QCheckBox(tr("Use this style and position for ASS subtitles too"))
+        self.ass_override.setToolTip(tr("ASS subtitles bring their own fonts and layout; tick this to override them"))
         form.addRow("", self.ass_override)
 
         btns = QDialogButtonBox(QDialogButtonBox.Close)
-        btns.button(QDialogButtonBox.Close).setText("关闭")
-        restore = btns.addButton("恢复默认样式", QDialogButtonBox.ResetRole)
+        btns.button(QDialogButtonBox.Close).setText(tr("Close"))
+        restore = btns.addButton(tr("Restore defaults"), QDialogButtonBox.ResetRole)
         restore.clicked.connect(self.restore_defaults)
         btns.rejected.connect(self.close)
         form.addRow(btns)
@@ -447,7 +472,7 @@ class SubtitleSettingsDialog(QDialog):
         self.delay.setValue(self.win.sub_delay / 1000)
         self.delay.blockSignals(False)
         name = Path(self.win.playlist[self.win.current]).name if 0 <= self.win.current < len(self.win.playlist) else None
-        self.delay_note.setText(f"只对当前视频生效并自动保存：{name}" if name else "打开视频后可调整；每个视频单独保存")
+        self.delay_note.setText(tr("Applies to this video only, saved automatically: {0}").format(name) if name else tr("Open a video to adjust it; saved separately for each video"))
 
     def _update_enabled(self):
         self.bcolor.setEnabled(self.background.isChecked())
@@ -518,13 +543,14 @@ class PlaylistDelegate(QStyledItemDelegate):
         has_current = 0 <= w.current < len(w.playlist) and w.current in members
         p.setFont(self.f_title_b)
         p.setPen(QColor("#e4e4ea") if has_current else QColor("#c4c4cc"))
-        name_r = QRectF(r.left() + 30, r.top(), r.width() - 30 - 110, r.height())
+        count = tr("{0}/{1} watched").format(seen, len(members))
+        count_w = QFontMetricsF(self.f_meta).horizontalAdvance(count) + 2
+        name_r = QRectF(r.left() + 30, r.top(), r.width() - 30 - count_w - 48, r.height())
         p.drawText(name_r, Qt.AlignLeft | Qt.AlignVCenter,
                    QFontMetricsF(self.f_title_b).elidedText(idx.data(Qt.DisplayRole), Qt.ElideMiddle, name_r.width()))
         p.setFont(self.f_meta)
         p.setPen(QColor("#6a6a74"))
-        p.drawText(QRectF(r.right() - 110, r.top(), 72, r.height()), Qt.AlignRight | Qt.AlignVCenter,
-                   f"{seen}/{len(members)} 已看")
+        p.drawText(QRectF(r.right() - 38 - count_w, r.top(), count_w, r.height()), Qt.AlignRight | Qt.AlignVCenter, count)
         p.restore()
 
     def paint(self, p: QPainter, opt, idx):
@@ -560,12 +586,12 @@ class PlaylistDelegate(QStyledItemDelegate):
         if current:
             draw_glyph(p, IC["pause"] if playing else IC["play"], c, 13, self.ACCENT)
             title_col, meta_col = QColor("#ffffff"), QColor("#9aa6d8")
-            meta = "正在播放" if playing else "已暂停"
+            meta = tr("Playing") if playing else tr("Paused")
             if dur:
                 meta += f" · {fmt_time(w.engine.position_ms())} / {fmt_time(dur)}"
         elif done:
             draw_glyph(p, IC["check"], c, 12, "#4a4a52")
-            title_col, meta_col, meta = QColor("#5c5c66"), QColor("#45454c"), "已看完"
+            title_col, meta_col, meta = QColor("#5c5c66"), QColor("#45454c"), tr("Watched")
         elif frac > 0.01:
             rr = QRectF(c.x() - 6, c.y() - 6, 12, 12)
             p.setPen(QPen(QColor("#3a3a42"), 2))
@@ -573,12 +599,12 @@ class PlaylistDelegate(QStyledItemDelegate):
             p.setPen(QPen(QColor("#b0b0bc"), 2, Qt.SolidLine, Qt.RoundCap))
             p.drawArc(rr, 90 * 16, -int(360 * 16 * frac))
             title_col, meta_col = QColor("#a8a8b2"), QColor("#6a6a74")
-            meta = f"看到 {fmt_time(pos)} / {fmt_time(dur)} · {int(frac * 100)}%"
+            meta = tr("Stopped at {0} / {1} · {2}%").format(fmt_time(pos), fmt_time(dur), int(frac * 100))
         else:
             p.setBrush(self.ACCENT)
             p.setPen(Qt.NoPen)
             p.drawEllipse(c, 3.5, 3.5)
-            title_col, meta_col, meta = QColor("#ececf0"), QColor("#70707a"), "未观看"
+            title_col, meta_col, meta = QColor("#ececf0"), QColor("#70707a"), tr("Not watched")
 
         text_r = r.adjusted(40, 0, -36, 0)
         title_r = QRectF(text_r.left(), r.top() + 3, text_r.width(), 19)
@@ -654,6 +680,14 @@ QMenu::separator { height:1px; background:#2e2e34; margin:5px 8px; }
 QMenu::indicator { width:14px; height:14px; left:6px; }
 QDialog { background:#18181b; }
 QDialog QLabel, QDialog QCheckBox { background:transparent; }
+QDialog QAbstractSpinBox { padding-right:44px; }
+QDialog QAbstractSpinBox::up-button, QDialog QAbstractSpinBox::down-button { subcontrol-origin:border; width:20px; border:none; border-radius:4px; background:transparent; }
+QDialog QAbstractSpinBox::up-button { subcontrol-position:center right; right:22px; height:20px; }
+QDialog QAbstractSpinBox::down-button { subcontrol-position:center right; right:2px; height:20px; }
+QDialog QAbstractSpinBox::up-button:hover, QDialog QAbstractSpinBox::down-button:hover { background:#36363d; }
+QDialog QAbstractSpinBox::up-arrow { image:url(ARROW_UP); width:10px; height:10px; }
+QDialog QAbstractSpinBox::down-arrow { image:url(ARROW_DOWN); width:10px; height:10px; }
+QDialog QAbstractSpinBox::up-arrow:disabled, QDialog QAbstractSpinBox::down-arrow:disabled { image:none; }
 QRadioButton { background:transparent; spacing:8px; }
 QRadioButton::indicator { width:12px; height:12px; border-radius:7px; border:2px solid #6a6a72; background:transparent; }
 QRadioButton::indicator:hover { border-color:#9aa6d8; }
@@ -673,6 +707,7 @@ class Player(QMainWindow):
         self.setAcceptDrops(True)
         # FRAMESYNC_PROFILE lets tests use their own settings so they never touch the user's real ones
         self.settings = QSettings("FrameSyncPlayer", os.environ.get("FRAMESYNC_PROFILE", "Player"))
+        i18n.set_language(self.settings.value("language", ""))
 
         self.playlist: list[str] = []
         self.current = -1
@@ -721,7 +756,7 @@ class Player(QMainWindow):
         self.osd = OsdText()
         self.view.scene().addItem(self.osd)
         self.osd_timer = QTimer(self, singleShot=True, timeout=lambda: self.osd.setText(""))
-        self.hint = QGraphicsSimpleTextItem("拖入视频或文件夹，或点击右侧「打开文件夹」")
+        self.hint = QGraphicsSimpleTextItem(tr("Drop videos or a folder here, or click “Open folder” on the right"))
         self.hint.setBrush(QColor("#666"))
         self.hint.setFont(QFont("Microsoft YaHei", 14))
         self.view.scene().addItem(self.hint)
@@ -743,7 +778,7 @@ class Player(QMainWindow):
         lv.addWidget(self.controls)
         root.addWidget(left, 1)
         # thin strip shown when the playlist is folded; click to unfold
-        self.edge = QToolButton(toolTip="展开播放列表 (L)", objectName="edge")
+        self.edge = QToolButton(toolTip=tr("Show playlist (L)"), objectName="edge")
         set_glyph(self.edge, IC["left"], 11, "#6a6a72", "#ffffff", 14)
         self.edge.setFixedWidth(18)
         self.edge.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
@@ -795,30 +830,30 @@ class Player(QMainWindow):
         h = QHBoxLayout()
         h.setSpacing(4)
         v.addLayout(h)
-        self.b_prev = self._btn(IC["prev"], "上一个 (P)", self.play_prev)
-        self.b_play = self._btn(IC["play"], "播放/暂停 (空格)", self.toggle_play)
+        self.b_prev = self._btn(IC["prev"], tr("Previous (P)"), self.play_prev)
+        self.b_play = self._btn(IC["play"], tr("Play / pause (Space)"), self.toggle_play)
         self.b_play.setObjectName("playBtn")
         self.b_play.setFixedSize(42, 42)
         set_glyph(self.b_play, IC["play"], 16, "#111113", "#000000")
-        self.b_next = self._btn(IC["next"], "下一个 (N)", self.play_next)
+        self.b_next = self._btn(IC["next"], tr("Next (N)"), self.play_next)
         self.lbl_time = QLabel("00:00 / 00:00", objectName="time")
-        self.b_vol = self._btn(IC["vol"], "静音 (M)", self.toggle_mute)
+        self.b_vol = self._btn(IC["vol"], tr("Mute (M)"), self.toggle_mute)
         self.vol = QSlider(Qt.Horizontal, maximum=100, value=self._volume, objectName="vol")
         self.vol.setFixedWidth(90)
         self.vol.setFocusPolicy(Qt.NoFocus)
         self.vol.valueChanged.connect(self._on_volume)
-        self.b_clip = self._btn(IC["cut"], "截取片段 (C)；I 设开始，O 设结束", self.open_clip)
-        self.b_sub = self._btn("CC", "字幕选择与设置 (S 切换)", w=40)
+        self.b_clip = self._btn(IC["cut"], tr("Export clip (C); I sets the start, O the end"), self.open_clip)
+        self.b_sub = self._btn("CC", tr("Subtitles (S to switch)"), w=40)
         self.b_sub.setObjectName("subBtn")
         self.b_sub.setPopupMode(QToolButton.InstantPopup)
         self.sub_menu = QMenu(self)
         self.sub_menu.aboutToShow.connect(self._fill_sub_menu)
         self.b_sub.setMenu(self.sub_menu)
-        self.b_set = self._btn(IC["gear"], "显示模式设置")
+        self.b_set = self._btn(IC["gear"], tr("Settings"))
         self.b_set.setPopupMode(QToolButton.InstantPopup)
         self.b_set.setMenu(self._build_settings_menu())
-        self.b_list = self._btn(IC["list"], "播放列表 (L)", self.toggle_playlist)
-        self.b_full = self._btn(IC["full"], "全屏 (F / 双击)", self.toggle_fullscreen)
+        self.b_list = self._btn(IC["list"], tr("Playlist (L)"), self.toggle_playlist)
+        self.b_full = self._btn(IC["full"], tr("Fullscreen (F / double-click)"), self.toggle_fullscreen)
         for w in (self.b_prev, self.b_play, self.b_next):
             h.addWidget(w)
         h.addSpacing(10)
@@ -832,25 +867,27 @@ class Player(QMainWindow):
 
     def _build_settings_menu(self):
         m = QMenu(self)
-        self.act_auto = QAction("按帧率自动切换刷新率", self, checkable=True,
+        self.act_auto = QAction(tr("Match refresh rate to frame rate"), self, checkable=True,
                                 checked=self.settings.value("auto_switch", True, type=bool))
         self.act_auto.toggled.connect(self._on_auto_toggled)
-        self.act_low = QAction("优先使用最低匹配刷新率 (如 24Hz 而非 120Hz)", self, checkable=True,
+        self.act_low = QAction(tr("Prefer the lowest matching rate (24 Hz rather than 120 Hz)"), self, checkable=True,
                                checked=self.settings.value("prefer_lowest", False, type=bool))
         self.act_low.toggled.connect(lambda c: self.settings.setValue("prefer_lowest", c))
         m.addAction(self.act_auto)
         m.addAction(self.act_low)
-        self.act_hq = QAction("高画质缩放 (较旧电脑卡顿时可关闭)", self, checkable=True,
+        self.act_hq = QAction(tr("High-quality scaling (turn off if an older PC stutters)"), self, checkable=True,
                               checked=self.settings.value("hq_scaling", True, type=bool))
         self.act_hq.toggled.connect(self._on_hq_toggled)
         m.addAction(self.act_hq)
-        self.act_fastseek = QAction("快速跳转 (方向键对齐到关键帧，更快但可能不是正好 5 秒)", self, checkable=True,
+        self.act_fastseek = QAction(tr("Fast seeking (arrow keys jump to keyframes: quicker, but not exactly 5 s)"), self, checkable=True,
                                     checked=self.settings.value("fast_seek", False, type=bool))
         self.act_fastseek.toggled.connect(self._on_fastseek_toggled)
         m.addAction(self.act_fastseek)
         m.addSeparator()
-        m.addAction("恢复默认刷新率", self.restore_display)
-        m.addAction("查看当前显示器支持的模式…", self.show_modes)
+        m.addAction(tr("Restore the normal refresh rate"), self.restore_display)
+        m.addAction(tr("Show this monitor's refresh rates…"), self.show_modes)
+        m.addSeparator()
+        self._add_language_menu(m)
         return m
 
     PANEL_W = 300
@@ -866,11 +903,11 @@ class Player(QMainWindow):
         hb = QHBoxLayout(bar)
         hb.setContentsMargins(16, 6, 8, 6)
         hb.setSpacing(2)
-        self.lbl_list = QLabel("播放列表", objectName="panelTitle")
+        self.lbl_list = QLabel(tr("Playlist"), objectName="panelTitle")
         hb.addWidget(self.lbl_list, 1)
-        for text, tip, slot in ((IC["folder"], "打开文件夹 (Ctrl+Shift+O)", self.open_folder),
-                                (IC["add"], "添加文件 (Ctrl+O)", self.open_files),
-                                (IC["right"], "收起播放列表 (L)", lambda: self.set_playlist_open(False))):
+        for text, tip, slot in ((IC["folder"], tr("Open folder (Ctrl+Shift+O)"), self.open_folder),
+                                (IC["add"], tr("Add files (Ctrl+O)"), self.open_files),
+                                (IC["right"], tr("Hide playlist (L)"), lambda: self.set_playlist_open(False))):
             b = QToolButton(toolTip=tip)
             set_glyph(b, text, 14, "#9a9aa2", "#ffffff", 18)
             b.setFixedSize(32, 32)
@@ -892,7 +929,7 @@ class Player(QMainWindow):
         self.list.customContextMenuRequested.connect(self._list_menu)
         v.addWidget(self.list, 1)
         # one floating ✕ that follows whichever row the mouse is over
-        self.del_btn = QToolButton(self.list.viewport(), toolTip="从列表移除", objectName="delBtn")
+        self.del_btn = QToolButton(self.list.viewport(), toolTip=tr("Remove from list"), objectName="delBtn")
         set_glyph(self.del_btn, IC["close"], 10, "#8a8a92", "#ff6b7a", 12)
         self.del_btn.setFixedSize(26, 26)
         self.del_btn.setFocusPolicy(Qt.NoFocus)
@@ -908,7 +945,7 @@ class Player(QMainWindow):
             self._hover_item = None
             return
         self._hover_item = it
-        self.del_btn.setToolTip("移除整个文件夹" if it.data(ROLE_KIND) == "hdr" else "从列表移除")
+        self.del_btn.setToolTip(tr("Remove the whole folder") if it.data(ROLE_KIND) == "hdr" else tr("Remove from list"))
         r = self.list.visualItemRect(it)
         self.del_btn.move(r.right() - self.del_btn.width() - 8, r.center().y() - self.del_btn.height() // 2)
         self.del_btn.show()
@@ -1102,19 +1139,19 @@ class Player(QMainWindow):
         cur = data.get("current")
         self._set_playlist(paths, current_path=cur if cur in paths else None)
         if self.current >= 0:
-            self.hint.setText("按空格或单击画面继续播放")
+            self.hint.setText(tr("Press Space or click here to resume"))
             self._layout_scene()
 
     def open_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "选择视频文件夹", self.settings.value("last_dir", ""))
+        d = QFileDialog.getExistingDirectory(self, tr("Choose a video folder"), self.settings.value("last_dir", ""))
         if d:
             self.settings.setValue("last_dir", d)
-            self.add_paths([d])  # appends; "清空列表" in the right-click menu starts over
+            self.add_paths([d])  # appends; "Clear list" in the right-click menu starts over
 
     def open_files(self):
         exts = " ".join(f"*{e}" for e in sorted(VIDEO_EXTS))
-        files, _ = QFileDialog.getOpenFileNames(self, "选择视频", self.settings.value("last_dir", ""),
-                                                f"视频文件 ({exts});;所有文件 (*)")
+        files, _ = QFileDialog.getOpenFileNames(self, tr("Choose videos"), self.settings.value("last_dir", ""),
+                                                tr("Videos ({0});;All files (*)").format(exts))
         if files:
             self.settings.setValue("last_dir", str(Path(files[0]).parent))
             self.add_paths(files)
@@ -1133,7 +1170,7 @@ class Player(QMainWindow):
         self._save_session()
 
     def _update_list_label(self):
-        self.lbl_list.setText(f"播放列表 ({len(self.playlist)})" if self.playlist else "播放列表")
+        self.lbl_list.setText(tr("Playlist ({0})").format(len(self.playlist)) if self.playlist else tr("Playlist"))
 
     def _list_menu(self, pos):
         it = self.list.itemAt(pos)
@@ -1143,24 +1180,24 @@ class Player(QMainWindow):
         if it.data(ROLE_KIND) == "hdr":
             folder = it.data(ROLE_VAL)
             first = next((i for i, x in enumerate(self.playlist) if str(Path(x).parent) == folder), -1)
-            m.addAction("播放此文件夹", lambda: self.play_index(first))
-            m.addAction("展开" if folder in self.collapsed else "折叠",
+            m.addAction(tr("Play this folder"), lambda: self.play_index(first))
+            m.addAction(tr("Expand") if folder in self.collapsed else tr("Collapse"),
                         lambda: self.set_folder_collapsed(folder, folder not in self.collapsed))
-            m.addAction("全部折叠", lambda: [self.set_folder_collapsed(str(Path(x).parent), True) for x in self.playlist])
-            m.addAction("全部展开", lambda: [self.set_folder_collapsed(str(Path(x).parent), False) for x in self.playlist])
+            m.addAction(tr("Collapse all"), lambda: [self.set_folder_collapsed(str(Path(x).parent), True) for x in self.playlist])
+            m.addAction(tr("Expand all"), lambda: [self.set_folder_collapsed(str(Path(x).parent), False) for x in self.playlist])
             m.addSeparator()
-            m.addAction("从列表移除此文件夹", lambda: self.remove_folder(folder))
-            m.addAction("在资源管理器中打开", lambda: subprocess.Popen(["explorer", os.path.normpath(folder)]))
+            m.addAction(tr("Remove this folder from the list"), lambda: self.remove_folder(folder))
+            m.addAction(tr("Open in File Explorer"), lambda: subprocess.Popen(["explorer", os.path.normpath(folder)]))
         else:
             row = it.data(ROLE_VAL)
-            m.addAction("播放", lambda: self.play_index(row))
-            m.addAction("从列表移除", lambda: self.remove_index(row))
+            m.addAction(tr("Play"), lambda: self.play_index(row))
+            m.addAction(tr("Remove from list"), lambda: self.remove_index(row))
             done = self.watch.get(self.playlist[row], {}).get("done")
-            m.addAction("标记为未看" if done else "标记为已看", lambda: self.set_watched(row, not done))
-            m.addAction("在资源管理器中显示",
+            m.addAction(tr("Mark as not watched") if done else tr("Mark as watched"), lambda: self.set_watched(row, not done))
+            m.addAction(tr("Show in File Explorer"),
                         lambda: subprocess.Popen(["explorer", "/select,", os.path.normpath(self.playlist[row])]))
         m.addSeparator()
-        m.addAction("清空列表", self.clear_playlist)
+        m.addAction(tr("Clear list"), self.clear_playlist)
         m.exec(self.list.mapToGlobal(pos))
 
     def remove_index(self, row):
@@ -1303,7 +1340,7 @@ class Player(QMainWindow):
         self.info["fps"] = self.engine.fps()
         self.seek.setRange(0, self.engine.duration_ms())
         if self._resume_ms:
-            QTimer.singleShot(1800, lambda t=self._resume_ms: self.show_osd(f"从 {fmt_time(t)} 继续播放", 3000))
+            QTimer.singleShot(1800, lambda t=self._resume_ms: self.show_osd(tr("Resuming from {0}").format(fmt_time(t)), 3000))
             self._resume_ms = 0
         delay = self.sync_display(self.info["fps"])
         QTimer.singleShot(delay, self.engine.play)
@@ -1359,18 +1396,18 @@ class Player(QMainWindow):
             if dev in self.switched_devices:
                 dm.restore(dev)
                 self.switched_devices.discard(dev)
-                self.show_osd(f"{fps:.3f} fps · 无匹配刷新率，已恢复默认 ({dm.current_mode(dev).hz}Hz)", 4000)
+                self.show_osd(tr("{0:.3f} fps · no matching rate, back to normal ({1} Hz)").format(fps, dm.current_mode(dev).hz), 4000)
                 return 1500
-            self.show_osd(f"{fps:.3f} fps · 显示器没有匹配的刷新率，保持 {cur.hz}Hz", 4000)
+            self.show_osd(tr("{0:.3f} fps · no matching rate, staying at {1} Hz").format(fps, cur.hz), 4000)
             return 0
         if target.hz == cur.hz:
-            self.show_osd(f"{fps:.3f} fps · {cur.hz}Hz 已匹配", 3000)
+            self.show_osd(tr("{0:.3f} fps · {1} Hz already matches").format(fps, cur.hz), 3000)
             return 0
         if dm.set_mode(dev, target):
             self.switched_devices.add(dev)
-            self.show_osd(f"{fps:.3f} fps · 刷新率 {cur.hz}Hz → {target.hz}Hz", 4000)
+            self.show_osd(tr("{0:.3f} fps · refresh rate {1} Hz → {2} Hz").format(fps, cur.hz, target.hz), 4000)
             return 1500
-        self.show_osd(f"{fps:.3f} fps · 切换到 {target.hz}Hz 失败", 4000)
+        self.show_osd(tr("{0:.3f} fps · couldn't switch to {1} Hz").format(fps, target.hz), 4000)
         return 0
 
     def restore_display(self):
@@ -1378,7 +1415,7 @@ class Player(QMainWindow):
             dm.restore(dev)
         self.switched_devices.clear()
         try:
-            self.show_osd(f"已恢复默认刷新率 ({dm.current_mode(self._device()).hz}Hz)")
+            self.show_osd(tr("Normal refresh rate restored ({0} Hz)").format(dm.current_mode(self._device()).hz))
         except OSError:
             pass
 
@@ -1386,10 +1423,25 @@ class Player(QMainWindow):
         self.settings.setValue("fast_seek", on)
         self.engine.exact_seeks = not on
 
+    def _add_language_menu(self, m):
+        sub = m.addMenu("Language / 语言")  # readable whichever language is showing
+        group = QActionGroup(sub)
+        chosen = self.settings.value("language", "")
+        for code, name in (("", tr("Same as Windows")), *i18n.LANGUAGES.items()):
+            a = sub.addAction(name)
+            a.setCheckable(True)
+            a.setChecked(code == chosen)
+            a.triggered.connect(lambda _=False, c=code: self._on_language(c))
+            group.addAction(a)
+
+    def _on_language(self, code):
+        self.settings.setValue("language", code)
+        self.show_osd(tr("The language changes the next time you start the player"), 4000)
+
     def _on_hq_toggled(self, on):
         self.settings.setValue("hq_scaling", on)
         self.engine.m.command("apply-profile", "high-quality" if on else "fast")
-        self.show_osd("高画质缩放: 开" if on else "高画质缩放: 关 (省电模式)")
+        self.show_osd(tr("High-quality scaling: on") if on else tr("High-quality scaling: off"))
 
     def _on_auto_toggled(self, on):
         self.settings.setValue("auto_switch", on)
@@ -1404,10 +1456,10 @@ class Player(QMainWindow):
         rates = sorted({m.hz for m in dm.list_modes(dev) if (m.width, m.height) == (cur.width, cur.height)})
         fps = self.info.get("fps") or 0
         best = dm.choose_mode(fps, dev, self.act_low.isChecked()) if fps else None
-        msg = (f"显示器: {dev}\n当前: {cur}\n该分辨率支持的刷新率: {', '.join(f'{r}Hz' for r in rates)}"
-               + (f"\n\n当前视频 {fps:.3f} fps → 推荐 {best.hz}Hz" if best else ""))
+        msg = (tr("Monitor: {0}\nNow: {1}\nRefresh rates at this resolution: {2}").format(dev, cur, ', '.join(f'{r}Hz' for r in rates))
+               + (tr("\n\nThis video: {0:.3f} fps → best match {1} Hz").format(fps, best.hz) if best else ""))
         d = QDialog(self)
-        d.setWindowTitle("显示模式")
+        d.setWindowTitle(tr("Display mode"))
         v = QVBoxLayout(d)
         lbl = QLabel(msg)
         lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -1441,7 +1493,7 @@ class Player(QMainWindow):
 
     def _track_label(self, t):
         if t.get("external"):
-            return Path(t.get("external-filename") or t.get("title") or "").name or f"外部 #{t['id']}"
+            return Path(t.get("external-filename") or t.get("title") or "").name or tr("External #{0}").format(t['id'])
         parts = []
         lang = t.get("lang")
         if lang:
@@ -1450,16 +1502,16 @@ class Player(QMainWindow):
         if t.get("title"):
             parts.append(str(t["title"]))
         codec = str(t.get("codec") or "")
-        kind = " (图形字幕)" if codec in ("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle") else ""
-        return f"内嵌 #{t['id']}: {' · '.join(parts) or '未命名'}{kind}"
+        kind = tr(" (image-based)") if codec in ("hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle") else ""
+        return tr("Embedded #{0}: {1}{2}").format(t['id'], ' · '.join(parts) or tr("untitled"), kind)
 
     def select_sub(self, sid):
         self.engine.select_sub(sid)
         if sid is None:
-            self.show_osd("字幕: 关闭")
+            self.show_osd(tr("Subtitles: off"))
         else:
             t = next((t for t in self.engine.sub_tracks() if t["id"] == sid), None)
-            self.show_osd(f"字幕: {self._track_label(t) if t else sid}")
+            self.show_osd(tr("Subtitles: {0}").format(self._track_label(t) if t else sid))
 
     def load_external_sub(self, path, announce=True):
         if not self.engine.has_media():
@@ -1467,17 +1519,17 @@ class Player(QMainWindow):
         try:
             self.engine.add_sub(path, select=True)
         except Exception as e:
-            self.show_osd(f"字幕加载失败: {e}")
+            self.show_osd(tr("Couldn't load subtitles: {0}").format(e))
             return
         if path not in self.ext_subs:
             self.ext_subs.append(path)
         if announce:
-            self.show_osd(f"字幕: {Path(path).name}")
+            self.show_osd(tr("Subtitles: {0}").format(Path(path).name))
 
     def choose_sub_file(self):
         start = str(Path(self.playlist[self.current]).parent) if self.current >= 0 else ""
-        f, _ = QFileDialog.getOpenFileName(self, "选择字幕文件", start,
-                                           "字幕 (*.srt *.ass *.ssa *.vtt *.sup *.sub *.idx);;所有文件 (*)")
+        f, _ = QFileDialog.getOpenFileName(self, tr("Choose a subtitle file"), start,
+                                           tr("Subtitles (*.srt *.ass *.ssa *.vtt *.sup *.sub *.idx);;All files (*)"))
         if f:
             self.load_external_sub(f)
 
@@ -1485,12 +1537,12 @@ class Player(QMainWindow):
         m = self.sub_menu
         m.clear()
         cur = self.engine.selected_sid() if self.engine.has_media() else None
-        a = m.addAction("关闭字幕", lambda: self.select_sub(None))
+        a = m.addAction(tr("Off"), lambda: self.select_sub(None))
         a.setCheckable(True)
         a.setChecked(cur is None)
         tracks = self.engine.sub_tracks() if self.engine.has_media() else []
-        for title, group in (("外部字幕", [t for t in tracks if t.get("external")]),
-                             ("内嵌字幕", [t for t in tracks if not t.get("external")])):
+        for title, group in ((tr("Subtitle files"), [t for t in tracks if t.get("external")]),
+                             (tr("Embedded subtitles"), [t for t in tracks if not t.get("external")])):
             if group:
                 m.addSection(title)
                 for t in group:
@@ -1498,14 +1550,14 @@ class Player(QMainWindow):
                     a.setCheckable(True)
                     a.setChecked(cur == t["id"])
         m.addSeparator()
-        m.addAction("加载字幕文件…", self.choose_sub_file).setEnabled(self.current >= 0)
+        m.addAction(tr("Load a subtitle file…"), self.choose_sub_file).setEnabled(self.current >= 0)
         m.addSeparator()
-        m.addAction("字幕提前 0.1 秒 (Z)", lambda: self.adjust_delay(-100))
-        m.addAction("字幕延后 0.1 秒 (X)", lambda: self.adjust_delay(100))
-        r = m.addAction(f"重置延迟 (当前 {self.sub_delay / 1000:+.2f}s)", lambda: self.set_sub_delay(0))
+        m.addAction(tr("Show 0.1 s earlier (Z)"), lambda: self.adjust_delay(-100))
+        m.addAction(tr("Show 0.1 s later (X)"), lambda: self.adjust_delay(100))
+        r = m.addAction(tr("Reset delay (now {0:+.2f} s)").format(self.sub_delay / 1000), lambda: self.set_sub_delay(0))
         r.setEnabled(self.sub_delay != 0)
         m.addSeparator()
-        m.addAction("字幕设置…", self.open_sub_settings)
+        m.addAction(tr("Subtitle settings…"), self.open_sub_settings)
 
     def cycle_subtitle(self):
         if not self.engine.has_media():
@@ -1776,7 +1828,7 @@ def main():
         pass
     app.setWindowIcon(make_icon())
     app.setFont(QFont("Microsoft YaHei UI", 10))
-    app.setStyleSheet(STYLE_SHEET)
+    app.setStyleSheet(style_sheet())
     w = Player()
     w.instance_server = InstanceServer(pipe, w)
     w.instance_server.received.connect(w.open_from_other_launch)

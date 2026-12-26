@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QOpenGLContext
 
 import libmpv
+from i18n import tr
 
 
 def _add_dll_dir():
@@ -93,7 +94,7 @@ class MpvEngine(QObject):
             if reason == mpv.MpvEventEndFile.EOF:
                 self.endOfFile.emit()
             elif reason == mpv.MpvEventEndFile.ERROR:
-                self.errorOccurred.emit(f"无法播放此文件 (mpv error {err})")
+                self.errorOccurred.emit(tr("Can't play this file (mpv error {0})").format(err))
 
         @self.m.event_callback("playback-restart")
         def _pr(_e):

@@ -11,4 +11,6 @@ The FrameSync Player installer bundles the following. None of it is modified.
 
 Exact versions of the Python packages are recorded in `uv.lock`. The build recipes and dependency versions for libmpv are in the mpv-winbuild-cmake repository linked above.
 
+The Chinese text of the installer comes from [Inno Setup's translations](https://github.com/jrsoftware/issrc/tree/main/Files/Languages/Unofficial) (`vendor/ChineseSimplified.isl`, maintained by Zhenghan Yang).
+
 FFmpeg's command-line program, which the clip feature uses, is not bundled.

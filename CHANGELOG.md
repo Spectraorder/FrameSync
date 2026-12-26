@@ -1,5 +1,12 @@
 # Changelog
 
+[中文](CHANGELOG.zh-CN.md)
+
+## 2.3.0
+
+- The player and the installer are available in English and Chinese. They follow the language of Windows; the player's settings menu lets you choose.
+- The up and down arrows in the subtitle settings are visible again.
+
 ## 2.2.4
 
 - Smoother playback. Frames now follow the monitor's refresh instead of drifting against it, which made motion uneven and could cause stutter.

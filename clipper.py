@@ -14,6 +14,8 @@ from PySide6.QtCore import QProcess, QStandardPaths, Qt
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
                                QProgressBar, QPushButton, QRadioButton, QVBoxLayout)
 
+from i18n import tr
+
 COPY_FRIENDLY_EXTS = {".mp4", ".mkv", ".mov", ".m4v", ".webm", ".ts", ".m2ts", ".mts", ".avi", ".flv"}
 
 
@@ -58,7 +60,7 @@ def next_output_path(folder: Path, stem: str, ext: str) -> Path:
         cand = folder / f"{safe}_{n:02}{ext}"
         if not cand.exists():
             return cand
-    raise RuntimeError(f"{folder} 里 {safe}_01 到 {safe}_999 都已存在")
+    raise RuntimeError(tr("{1}_01 to {2}_999 already exist in {0}").format(folder, safe, safe))
 
 
 def build_command(ffmpeg: str, src: str, out: str, start_ms: int, end_ms: int, precise: bool):
@@ -83,7 +85,7 @@ class ClipDialog(QDialog):
         self.win = win
         self.proc = None
         self.out_path = None
-        self.setWindowTitle("截取片段")
+        self.setWindowTitle(tr("Export clip"))
         self.setMinimumWidth(500)
         v = QVBoxLayout(self)
         form = QFormLayout()
@@ -92,13 +94,13 @@ class ClipDialog(QDialog):
 
         self.lbl_video = QLabel()
         self.lbl_video.setWordWrap(True)
-        form.addRow("视频", self.lbl_video)
+        form.addRow(tr("Video"), self.lbl_video)
 
         def time_row(label, mark_slot):
             edit = QLineEdit()
-            edit.setPlaceholderText("时:分:秒，例如 00:09:59")
-            here = QPushButton("当前位置")
-            here.setToolTip("用播放进度作为这个时间 (快捷键 I / O)")
+            edit.setPlaceholderText(tr("h:m:s, for example 00:09:59"))
+            here = QPushButton(tr("Current position"))
+            here.setToolTip(tr("Use the playback position (shortcuts I / O)"))
             here.clicked.connect(mark_slot)
             row = QHBoxLayout()
             row.addWidget(edit, 1)
@@ -107,38 +109,38 @@ class ClipDialog(QDialog):
             edit.textChanged.connect(self._times_changed)
             return edit
 
-        self.ed_start = time_row("开始时间", lambda: self.win.mark_clip_start())
-        self.ed_end = time_row("结束时间", lambda: self.win.mark_clip_end())
+        self.ed_start = time_row(tr("Start"), lambda: self.win.mark_clip_start())
+        self.ed_end = time_row(tr("End"), lambda: self.win.mark_clip_end())
         self.lbl_len = QLabel()
         self.lbl_len.setStyleSheet("color:#9a9aa2;")
         form.addRow("", self.lbl_len)
 
-        self.rb_copy = QRadioButton("无损快速 (不重新编码，与原视频画质相同；起点可能对齐到之前的关键帧)")
-        self.rb_precise = QRadioButton("精确到帧 (重新编码为 H.264/MP4，较慢)")
+        self.rb_copy = QRadioButton(tr("Lossless and fast (original quality; may start at an earlier keyframe)"))
+        self.rb_precise = QRadioButton(tr("Exact to the frame (re-encodes to H.264/MP4, slower)"))
         self.mode = QButtonGroup(self)
         self.mode.addButton(self.rb_copy)
         self.mode.addButton(self.rb_precise)
         mv = QVBoxLayout()
         mv.addWidget(self.rb_copy)
         mv.addWidget(self.rb_precise)
-        form.addRow("方式", mv)
+        form.addRow(tr("Mode"), mv)
         precise = self.win.settings.value("clip_precise", False, type=bool)
         (self.rb_precise if precise else self.rb_copy).setChecked(True)
         self.rb_precise.toggled.connect(lambda on: self.win.settings.setValue("clip_precise", on))
 
         self.ed_dir = QLineEdit()
         self.ed_dir.setReadOnly(True)
-        bdir = QPushButton("更改…")
+        bdir = QPushButton(tr("Change…"))
         bdir.clicked.connect(self.choose_dir)
         drow = QHBoxLayout()
         drow.addWidget(self.ed_dir, 1)
         drow.addWidget(bdir)
-        form.addRow("保存到", drow)
+        form.addRow(tr("Save to"), drow)
 
         self.lbl_ff = QLabel()
         self.lbl_ff.setWordWrap(True)
         self.lbl_ff.setStyleSheet("color:#9a9aa2; font-size:11px;")
-        bff = QPushButton("选择 ffmpeg.exe…")
+        bff = QPushButton(tr("Choose ffmpeg.exe…"))
         bff.clicked.connect(self.choose_ffmpeg)
         frow = QHBoxLayout()
         frow.addWidget(self.lbl_ff, 1)
@@ -151,22 +153,22 @@ class ClipDialog(QDialog):
         self.progress.setFixedHeight(6)
         self.progress.hide()
         v.addWidget(self.progress)
-        self.lbl_status = QLabel("原视频不会被修改。")
+        self.lbl_status = QLabel(tr("The original video is never changed."))
         self.lbl_status.setWordWrap(True)
         self.lbl_status.setAlignment(Qt.AlignCenter)
         v.addWidget(self.lbl_status)
 
         btns = QHBoxLayout()
-        self.b_preview = QPushButton("循环预览")
+        self.b_preview = QPushButton(tr("Loop preview"))
         self.b_preview.setCheckable(True)
         self.b_preview.toggled.connect(self.toggle_preview)
-        self.b_open = QPushButton("打开文件夹")
+        self.b_open = QPushButton(tr("Open folder"))
         self.b_open.clicked.connect(self.open_folder)
-        self.b_play = QPushButton("播放片段")
+        self.b_play = QPushButton(tr("Play clip"))
         self.b_play.clicked.connect(self.play_clip)
         for b in (self.b_open, self.b_play):
             b.hide()
-        self.b_run = QPushButton("开始截取")
+        self.b_run = QPushButton(tr("Export"))
         self.b_run.setObjectName("primary")
         self.b_run.setDefault(True)
         self.b_run.clicked.connect(self.run)
@@ -188,13 +190,13 @@ class ClipDialog(QDialog):
     def refresh(self):
         w = self.win
         path = w.playlist[w.current] if 0 <= w.current < len(w.playlist) else None
-        self.lbl_video.setText(Path(path).name if path else "(没有正在播放的视频)")
+        self.lbl_video.setText(Path(path).name if path else tr("(no video playing)"))
         a, b = w.clip_range
         self._set_text(self.ed_start, fmt_ms(a) if a is not None else "")
         self._set_text(self.ed_end, fmt_ms(b) if b is not None else "")
         self.ed_dir.setText(self.output_dir())
         ff = find_ffmpeg(w.settings.value("ffmpeg_path", ""))
-        self.lbl_ff.setText(ff if ff else "未找到 ffmpeg：请安装 FFmpeg 或手动选择 ffmpeg.exe")
+        self.lbl_ff.setText(ff if ff else tr("FFmpeg not found: install it or choose ffmpeg.exe"))
         self.lbl_ff.setStyleSheet(f"color:{'#9a9aa2' if ff else '#ff8a8a'}; font-size:11px;")
         self._times_changed()
 
@@ -210,18 +212,18 @@ class ClipDialog(QDialog):
         # typed values become the marks (shown on the progress bar)
         self.win.set_clip_range(a, b, from_dialog=True)
         if a is None or b is None:
-            self.lbl_len.setText("按 I 设开始、O 设结束，或直接输入时间")
+            self.lbl_len.setText(tr("Press I for the start and O for the end, or type the times"))
             ok = False
         elif b <= a:
-            self.lbl_len.setText("结束时间必须晚于开始时间")
+            self.lbl_len.setText(tr("The end must be after the start"))
             ok = False
         else:
             dur = self.win.engine.duration_ms()
             if dur and b > dur + 500:
-                self.lbl_len.setText(f"结束时间超过了视频长度 ({fmt_ms(dur)})")
+                self.lbl_len.setText(tr("The end is past the end of the video ({0})").format(fmt_ms(dur)))
                 ok = False
             else:
-                self.lbl_len.setText(f"片段长度 {fmt_ms(b - a)}")
+                self.lbl_len.setText(tr("Clip length {0}").format(fmt_ms(b - a)))
                 ok = True
         running = self.proc is not None
         self.b_run.setEnabled(ok and not running and self.win.current >= 0)
@@ -231,17 +233,17 @@ class ClipDialog(QDialog):
         d = self.win.settings.value("clip_dir", "")
         if not d:
             videos = QStandardPaths.writableLocation(QStandardPaths.MoviesLocation) or str(Path.home())
-            d = str(Path(videos) / "FrameSync 片段")
+            d = str(Path(videos) / tr("FrameSync Clips"))
         return d
 
     def choose_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "选择片段保存位置", self.output_dir())
+        d = QFileDialog.getExistingDirectory(self, tr("Choose where to save clips"), self.output_dir())
         if d:
             self.win.settings.setValue("clip_dir", d)
             self.ed_dir.setText(d)
 
     def choose_ffmpeg(self):
-        f, _ = QFileDialog.getOpenFileName(self, "选择 ffmpeg.exe", "", "ffmpeg (ffmpeg.exe);;程序 (*.exe)")
+        f, _ = QFileDialog.getOpenFileName(self, tr("Choose ffmpeg.exe"), "", tr("ffmpeg (ffmpeg.exe);;Programs (*.exe)"))
         if f:
             self.win.settings.setValue("ffmpeg_path", f)
             self.refresh()
@@ -251,10 +253,10 @@ class ClipDialog(QDialog):
         a, b = parse_time(self.ed_start.text()), parse_time(self.ed_end.text())
         if on and a is not None and b is not None and b > a:
             self.win.engine.set_ab_loop(a, b)
-            self.b_preview.setText("停止预览")
+            self.b_preview.setText(tr("Stop preview"))
         else:
             self.win.engine.set_ab_loop(None, None)
-            self.b_preview.setText("循环预览")
+            self.b_preview.setText(tr("Loop preview"))
 
     # ---------------------------------------------------------------- export
     def run(self):
@@ -264,7 +266,7 @@ class ClipDialog(QDialog):
             return
         ff = find_ffmpeg(w.settings.value("ffmpeg_path", ""))
         if not ff:
-            self.lbl_status.setText("未找到 ffmpeg，请点击“选择 ffmpeg.exe…”。")
+            self.lbl_status.setText(tr("FFmpeg not found. Click “Choose ffmpeg.exe…”."))
             return
         src = w.playlist[w.current]
         precise = self.rb_precise.isChecked()
@@ -273,7 +275,7 @@ class ClipDialog(QDialog):
         try:
             self.out_path = next_output_path(Path(self.output_dir()), Path(src).stem, ext)
         except (OSError, RuntimeError) as e:
-            self.lbl_status.setText(f"无法写入保存位置：{e}")
+            self.lbl_status.setText(tr("Can't write to that folder: {0}").format(e))
             return
         cmd = build_command(ff, src, str(self.out_path), a, b, precise)
         self._dur = (b - a) * 1000  # microseconds
@@ -289,7 +291,7 @@ class ClipDialog(QDialog):
         self.progress.show()
         for b_ in (self.b_open, self.b_play):
             b_.hide()
-        self.lbl_status.setText("正在截取…" if not precise else "正在重新编码，请稍候…")
+        self.lbl_status.setText(tr("Exporting…") if not precise else tr("Re-encoding, please wait…"))
         self.b_run.setEnabled(False)
         self.proc.start(cmd[0], cmd[1:])
 
@@ -304,13 +306,13 @@ class ClipDialog(QDialog):
         self.proc = None
         self.progress.setValue(1000 if ok else 0)
         if ok:
-            self.lbl_status.setText(f"完成：{self.out_path}")
+            self.lbl_status.setText(tr("Done: {0}").format(self.out_path))
             for b_ in (self.b_open, self.b_play):
                 b_.show()
             self.win.show_osd(f"Clip saved: {self.out_path.name}", 2500)
         else:
             tail = "".join(self._log)[-600:].strip()
-            self.lbl_status.setText("截取失败。" + (f"\n{tail}" if tail else ""))
+            self.lbl_status.setText(tr("Export failed.") + (f"\n{tail}" if tail else ""))
             if self.out_path and self.out_path.exists() and self.out_path.stat().st_size == 0:
                 try:
                     self.out_path.unlink()

@@ -1,4 +1,4 @@
-; FrameSync Player installer / updater (Inno Setup 6). Built by build.py:  ISCC /DMyAppVersion=x.y.z installer.iss
+﻿; FrameSync Player installer / updater (Inno Setup 6). Built by build.py:  ISCC /DMyAppVersion=x.y.z installer.iss
 ; One package for both cases: installs if FrameSync Player is not installed, otherwise updates the
 ; existing copy in place (found via its uninstall registry entry, or where its shortcut points).
 #ifndef MyAppVersion
@@ -43,6 +43,7 @@ SetupIconFile={#SourcePath}\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExe}
 UninstallDisplayName={#MyAppName}
 WizardStyle=modern
+ShowLanguageDialog=auto
 Compression=lzma2/ultra64
 SolidCompression=yes
 ChangesAssociations=yes
@@ -51,18 +52,15 @@ CloseApplications=yes
 RestartApplications=no
 
 [Languages]
-#ifexist AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl"
-Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
-#endif
+; follows the language of Windows
 Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "zh"; MessagesFile: "{#SourcePath}\vendor\ChineseSimplified.isl"
 
 [CustomMessages]
 en.AssocTask=Add to the "Open with" menu of video files
 en.AssocGroup=File associations:
-#ifexist AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl"
 zh.AssocTask=添加到视频文件的“打开方式”菜单
 zh.AssocGroup=文件关联:
-#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

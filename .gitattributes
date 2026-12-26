@@ -2,3 +2,4 @@
 *.bat text eol=crlf
 *.ico binary
 *.7z binary
+*.isl -text

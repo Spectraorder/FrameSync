@@ -40,7 +40,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          # release notes = this version's section of CHANGELOG.md
-          awk -v h="## $version" '$0 == h {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          # release notes = this version's section of both changelogs
+          section() { awk -v h="## $version" '$0 == h {on=1; next} /^## / {on=0} on' "$1"; }
+          { echo "## English"; section CHANGELOG.md; echo "## 中文"; section CHANGELOG.zh-CN.md; } > notes.md
           gh release create "$GITHUB_REF_NAME" "installer/FrameSyncPlayer-Setup-$version.exe" \
             --title "FrameSync Player $version" --notes-file notes.md --verify-tag
