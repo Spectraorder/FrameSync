@@ -2,6 +2,10 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- The installer follows the language of Windows when updating too.
+
 ## 2.3.0
 
 - The player and the installer are available in English and Chinese. They follow the language of Windows; the player's settings menu lets you choose.

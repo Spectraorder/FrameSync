@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md)
 
+## Unreleased
+
+- 更新时，安装程序也会跟随 Windows 的语言。
+
 ## 2.3.0
 
 - 播放器和安装程序支持中文和英文，默认跟随 Windows 的语言，也可以在播放器的设置菜单里选择。

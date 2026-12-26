@@ -44,6 +44,8 @@ UninstallDisplayIcon={app}\{#MyAppExe}
 UninstallDisplayName={#MyAppName}
 WizardStyle=modern
 ShowLanguageDialog=auto
+; updates follow Windows too, not the language of the first install
+UsePreviousLanguage=no
 Compression=lzma2/ultra64
 SolidCompression=yes
 ChangesAssociations=yes
