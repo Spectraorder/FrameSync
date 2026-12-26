@@ -3,9 +3,14 @@
 mpv does decoding, audio, A/V sync, scaling (high-quality profile), HDR tone mapping and all
 subtitle rendering (SRT/ASS/PGS). We hand it our OpenGL context through the render API so the
 picture lands in the QGraphicsView viewport and Qt items (OSD, control overlay) draw on top.
+
+The GUI thread is also the render thread, so it must never wait for mpv: frames are drawn without
+blocking until their display time, and the state the UI polls (position, pause, ...) is pushed by mpv
+and read from a cache. Playback follows the display's refresh (display-resample) once its rate is known.
 """
 import os
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
@@ -64,6 +69,12 @@ class MpvEngine(QObject):
             audio_display="no",
             log_handler=None,
         )
+        self._state = {"time-pos": None, "duration": None, "pause": False, "idle-active": True}
+        for name in self._state:
+            self.m.observe_property(name, self._on_property)
+        self._display_fps = 0.0
+        self._paced = False       # following the display's refresh right now
+        self._last_swap = 0.0
         self.ctx = None
         self._get_proc = mpv.MpvGlGetProcAddressFn(self._proc_address)
 
@@ -88,6 +99,9 @@ class MpvEngine(QObject):
         def _pr(_e):
             self.playbackRestart.emit()
 
+    def _on_property(self, name, value):
+        self._state[name] = value  # on mpv's thread; a dict store is atomic
+
     # ---------------------------------------------------------------- GL
     @staticmethod
     def _proc_address(_ctx, name):
@@ -103,7 +117,33 @@ class MpvEngine(QObject):
             self.ctx = mpv.MpvRenderContext(self.m, "opengl",
                                             opengl_init_params={"get_proc_address": self._get_proc})
             self.ctx.update_cb = self.frameReady.emit
-        self.ctx.render(flip_y=True, opengl_fbo={"w": w, "h": h, "fbo": fbo})
+        self.ctx.render(flip_y=True, opengl_fbo={"w": w, "h": h, "fbo": fbo}, block_for_target_time=False)
+
+    def report_swap(self):
+        """Call after every buffer swap: mpv derives the display's timing from it."""
+        self._last_swap = time.monotonic()
+        if self.ctx is not None:
+            self.ctx.report_swap()
+        if self._display_fps and not self._paced:
+            self._set_paced(True)
+
+    def check_presented(self):
+        """Call regularly. Without swaps (minimized window, locked screen) display pacing would hold
+        playback back, sound included, so fall back to the audio clock until frames are shown again."""
+        if self._paced and self.is_playing() and time.monotonic() - self._last_swap > 0.5:
+            self._set_paced(False)
+
+    def _set_paced(self, on: bool):
+        self._paced = on
+        self.m.video_sync = "display-resample" if on else "audio"
+
+    def set_display_fps(self, hz: float):
+        """Refresh rate of the display the picture is on. Frames are then paced by its refresh, with
+        audio resampled by a fraction of a percent, instead of drifting against it (uneven motion)."""
+        self._display_fps = hz if hz and hz > 1 else 0.0
+        self.m.override_display_fps = self._display_fps
+        self._last_swap = time.monotonic()
+        self._set_paced(bool(self._display_fps))
 
     def release_gl(self):
         if self.ctx is not None:
@@ -112,31 +152,34 @@ class MpvEngine(QObject):
 
     # ---------------------------------------------------------------- playback
     def load(self, path: str, start_sec: float = 0.0, paused: bool = True):
-        self.m.pause = paused
+        self.m.pause = self._state["pause"] = paused
+        self._state.update({"time-pos": None, "duration": None, "idle-active": False})
         opts = {"start": f"{start_sec:.3f}"} if start_sec > 0 else {}
         self.m.loadfile(path, "replace", **opts)
 
     def stop(self):
         self.m.command("stop")
+        self._state["idle-active"] = True
 
     def has_media(self) -> bool:
-        return not self.m.idle_active
+        return not self._state["idle-active"]
 
     def is_playing(self) -> bool:
-        return self.has_media() and not self.m.pause
+        return self.has_media() and not self._state["pause"]
 
     def play(self):
-        self.m.pause = False
+        self._last_swap = time.monotonic()  # nothing was drawn while paused
+        self.m.pause = self._state["pause"] = False
 
     def pause(self):
-        self.m.pause = True
+        self.m.pause = self._state["pause"] = True
 
     def position_ms(self) -> int:
-        t = self.m.time_pos
+        t = self._state["time-pos"]
         return int(t * 1000) if t else 0
 
     def duration_ms(self) -> int:
-        d = self.m.duration
+        d = self._state["duration"]
         return int(d * 1000) if d else 0
 
     def seek_abs(self, ms: int, exact=True):

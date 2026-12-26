@@ -127,8 +127,9 @@ def choose_mode(fps: float, device: str, prefer_lowest: bool = False,
                 tolerance: float = 0.003) -> Mode | None:
     """Pick a mode at the current resolution whose refresh rate is an integer multiple of fps.
 
-    Returns None if no suitable mode exists. Among matches, the smallest timing error wins;
-    ties go to the highest (or lowest, if prefer_lowest) refresh rate.
+    Returns None if no suitable mode exists. Among matches, the highest multiple wins (or the lowest, if
+    prefer_lowest), then the smallest timing error. Higher is better: 59.94 fps at 240 Hz keeps the desktop
+    responsive and gives each frame several refreshes, and playback absorbs the 0.1% difference to 59.94 Hz.
     """
     if not fps or fps <= 0:
         return None
@@ -144,7 +145,7 @@ def choose_mode(fps: float, device: str, prefer_lowest: bool = False,
         err = abs(m.effective_hz - k * fps) / (k * fps)
         if err > tolerance:
             continue
-        key = (round(err, 5), m.hz if prefer_lowest else -m.hz)
+        key = (k if prefer_lowest else -k, round(err, 5))
         if best_key is None or key < best_key:
             best, best_key = m, key
     return best

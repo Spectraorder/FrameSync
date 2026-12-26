@@ -717,6 +717,7 @@ class Player(QMainWindow):
         self.view.on_wheel = lambda d: self.vol.setValue(self.vol.value() + (5 if d > 0 else -5)) if d else None
         self.view.engine = self.engine
         self.engine.frameReady.connect(self.view.viewport().update)
+        self.view.gl.frameSwapped.connect(self.engine.report_swap)
         self.osd = OsdText()
         self.view.scene().addItem(self.osd)
         self.osd_timer = QTimer(self, singleShot=True, timeout=lambda: self.osd.setText(""))
@@ -1308,6 +1309,7 @@ class Player(QMainWindow):
         QTimer.singleShot(delay, self.engine.play)
 
     def _on_tick(self):
+        self.engine.check_presented()
         pos = self.engine.position_ms()
         dur = self.engine.duration_ms()
         if self.seek.maximum() != dur:
@@ -1331,6 +1333,13 @@ class Player(QMainWindow):
         self.lbl_time.setText(f"{fmt_time(pos)}  /  {fmt_time(dur)}")
 
     # ------------------------------------------------------------------ display-mode switching
+    def _update_display_fps(self, *_):
+        """Tell mpv how fast the monitor under the window refreshes (it changes with moves and mode switches)."""
+        hz = self.screen().refreshRate()
+        if hz != getattr(self, "_display_fps", None):
+            self._display_fps = hz
+            self.engine.set_display_fps(hz)
+
     def _device(self):
         return dm.device_for_window(int(self.winId()))
 
@@ -1732,6 +1741,14 @@ class Player(QMainWindow):
     def showEvent(self, e):
         super().showEvent(e)
         style_title_bar(int(self.winId()))
+        if not getattr(self, "_screen_hooked", False):
+            self._screen_hooked = True
+            self.windowHandle().screenChanged.connect(self._update_display_fps)
+            app = QApplication.instance()
+            app.screenAdded.connect(lambda s: s.refreshRateChanged.connect(self._update_display_fps))
+            for s in app.screens():
+                s.refreshRateChanged.connect(self._update_display_fps)
+        self._update_display_fps()
 
     def closeEvent(self, e):
         self._save_session()

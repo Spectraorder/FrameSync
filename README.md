@@ -13,6 +13,7 @@ A clean video player for Windows that switches your monitor's refresh rate to ma
 - Works on the monitor the player is on, and restores your normal refresh rate when you close it
 
 **Playback**
+- Frames paced by the monitor's refresh for even motion
 - High-quality scaling, hardware decoding and HDR tone mapping from mpv
 - Frame-exact ±5 s jumps, hold → for 2x speed
 - Borderless fullscreen with controls that fade out

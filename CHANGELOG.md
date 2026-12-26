@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.4
+
+- Smoother playback. Frames now follow the monitor's refresh instead of drifting against it, which made motion uneven and could cause stutter.
+- Drawing video no longer keeps the interface busy, so other activity is much less likely to cause dropped frames.
+- Refresh rate matching picks the highest suitable rate. A 59.94 fps video now plays at 120 or 240 Hz where available, instead of dropping the monitor to 59 Hz.
+
 ## 2.2.3
 
 - Fullscreen no longer shows a thin border or rounded corners.
