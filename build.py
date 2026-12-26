@@ -44,6 +44,7 @@ def pyinstaller():
            "--name", "FrameSyncPlayer", "--icon", str(ROOT / "icon.ico"),
            "--exclude-module", "tkinter", "--exclude-module", "unittest",
            "--add-binary", f"{libmpv.ensure()};.",   # mpv playback engine
+           "--add-data", f"{ROOT / 'pyproject.toml'};.",  # the app reads its version from it
            str(ROOT / "player.py")]
     subprocess.run(cmd, check=True, cwd=ROOT)
     # trim Qt pieces this app never loads (QML/Quick stack, PDF). opengl32sw.dll stays: it is the

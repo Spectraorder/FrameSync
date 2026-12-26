@@ -2,8 +2,9 @@
 
 [中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 2.4.0
 
+- Automatic updates. New versions are downloaded in the background, checked, and installed when you close the player, or right away if you click the notice below the playlist. You can turn this off or check by hand in the settings menu.
 - The installer follows the language of Windows when updating too.
 
 ## 2.3.0

@@ -8,9 +8,9 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import (QPropertyAnimation, QSize, QEasingCurve, QEvent, QPointF, QVariantAnimation, QRectF, QSettings, Qt, QTimer)
-from PySide6.QtGui import (QAction, QActionGroup, QColor, QCursor, QGuiApplication, QIcon, QLinearGradient, QPixmap, QFont, QFontDatabase, QFontMetricsF, QKeySequence, QPainter, QPainterPath,
+from PySide6.QtGui import (QAction, QActionGroup, QDesktopServices, QColor, QCursor, QGuiApplication, QIcon, QLinearGradient, QPixmap, QFont, QFontDatabase, QFontMetricsF, QKeySequence, QPainter, QPainterPath,
                            QPen, QShortcut)
-from PySide6.QtCore import QLocale
+from PySide6.QtCore import QLocale, QUrl
 from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (QAbstractSpinBox, QLineEdit, QComboBox, QGraphicsOpacityEffect, QApplication, QCheckBox, QColorDialog, QDialog, QDialogButtonBox,
@@ -27,6 +27,7 @@ from mpv_engine import MpvEngine
 from clipper import ClipDialog, fmt_ms
 from subtitles import SUB_EXTS, find_external_subs
 from single_instance import InstanceServer, hand_off, server_name
+from updater import Updater
 
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".m2ts",
               ".mts", ".mpg", ".mpeg", ".3gp", ".rmvb", ".vob", ".ogv"}
@@ -664,6 +665,9 @@ QSlider::handle:horizontal:hover { width:14px; height:14px; margin:-5px 0; borde
 QListWidget { border:none; background:#151518; outline:none; padding:0 6px 6px 6px; }
 #delBtn { background:transparent; color:#8a8a92; border:none; border-radius:13px; }
 #delBtn:hover { background:#3a2228; color:#ff6b7a; }
+#updateBar { background:#2c3a78; color:#ffffff; border:none; border-radius:8px; margin:8px; padding:9px; }
+#updateBar:hover { background:#384a96; }
+#updateBar:disabled { background:#23232a; color:#9a9aa2; }
 #edge { background:#121214; color:#6a6a72; border:none; border-left:1px solid #1d1d21; }
 #edge:hover { background:#1b1b1f; color:#fff; }
 QScrollBar:vertical { background:transparent; width:8px; margin:2px; }
@@ -708,6 +712,8 @@ class Player(QMainWindow):
         # FRAMESYNC_PROFILE lets tests use their own settings so they never touch the user's real ones
         self.settings = QSettings("FrameSyncPlayer", os.environ.get("FRAMESYNC_PROFILE", "Player"))
         i18n.set_language(self.settings.value("language", ""))
+        self.updater = Updater(self.settings, self)
+        self._update_asked = self._update_wanted = self._update_started = False
 
         self.playlist: list[str] = []
         self.current = -1
@@ -888,6 +894,7 @@ class Player(QMainWindow):
         m.addAction(tr("Show this monitor's refresh rates…"), self.show_modes)
         m.addSeparator()
         self._add_language_menu(m)
+        self._add_update_menu(m)
         return m
 
     PANEL_W = 300
@@ -928,6 +935,12 @@ class Player(QMainWindow):
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._list_menu)
         v.addWidget(self.list, 1)
+        self.b_update = QPushButton(objectName="updateBar")  # appears when a new version is waiting
+        self.b_update.setFocusPolicy(Qt.NoFocus)
+        self.b_update.setCursor(Qt.PointingHandCursor)
+        self.b_update.clicked.connect(self.update_now)
+        self.b_update.hide()
+        v.addWidget(self.b_update)
         # one floating ✕ that follows whichever row the mouse is over
         self.del_btn = QToolButton(self.list.viewport(), toolTip=tr("Remove from list"), objectName="delBtn")
         set_glyph(self.del_btn, IC["close"], 10, "#8a8a92", "#ff6b7a", 12)
@@ -1434,6 +1447,80 @@ class Player(QMainWindow):
             a.triggered.connect(lambda _=False, c=code: self._on_language(c))
             group.addAction(a)
 
+    # ------------------------------------------------------------------ updates
+    def _add_update_menu(self, m):
+        u = self.updater
+        m.addSeparator()
+        if u.installed:
+            a = m.addAction(tr("Update automatically"))
+            a.setCheckable(True)
+            a.setChecked(u.automatic)
+            a.toggled.connect(self._on_auto_update)
+        m.addAction(tr("Check for updates (this is {0})").format(u.version), self._check_updates)
+        u.available.connect(self._on_update_available)
+        u.ready.connect(self._on_update_ready)
+        u.upToDate.connect(lambda: self._update_reply(tr("This is the latest version ({0})").format(u.version)))
+        u.failed.connect(lambda e: self._update_failed(e))
+
+    def _update_reply(self, text):
+        """Results are shown only if the user asked; background checks stay quiet."""
+        if self._update_asked:
+            self._update_asked = False
+            self.show_osd(text, 4000)
+
+    def _check_updates(self):
+        self._update_asked = True
+        self.show_osd(tr("Checking for updates…"), 10000)
+        self.updater.check(download=False)
+
+    def _on_auto_update(self, on):
+        self.settings.setValue("auto_update", on)
+        if on:
+            self.updater.auto_check()
+
+    def _on_update_available(self, version):
+        self._update_reply(tr("Version {0} is available").format(version))
+        self.b_update.setEnabled(True)
+        self.b_update.setText(tr("Version {0} is available · Update now").format(version))
+        self.b_update.show()
+
+    def _on_update_ready(self, version):
+        if self._update_wanted:
+            self._install_update()
+            return
+        self.b_update.setEnabled(True)
+        self.b_update.setText(tr("Version {0} is ready · Update now").format(version))
+        self.b_update.setToolTip(tr("Otherwise it is installed when you close the player"))
+        self.b_update.show()
+
+    def _update_failed(self, error):
+        asked = self._update_asked or self._update_wanted
+        self._update_asked = self._update_wanted = False
+        if self.updater.release and not self.updater.setup and self.b_update.isVisible():
+            self._on_update_available(self.updater.release[0])  # offer it again
+        if asked:
+            self.show_osd(tr("Couldn't update: {0}").format(error), 5000)
+
+    def update_now(self):
+        if not self.updater.installed:  # running from source: nothing to replace, show the release instead
+            QDesktopServices.openUrl(QUrl("https://github.com/Spectraorder/FrameSync/releases/latest"))
+        elif self.updater.setup:
+            self._install_update()
+        else:
+            self._update_wanted = True
+            self.b_update.setEnabled(False)
+            self.b_update.setText(tr("Downloading the update…"))
+            self.updater.download()
+
+    def _install_update(self):
+        self._update_wanted = False
+        if self.updater.install(relaunch=True):
+            self._update_started = True
+            self.close()
+        else:
+            self._update_wanted = True  # tells _update_failed to report it
+            self._update_failed(tr("the installer could not be started"))
+
     def _on_language(self, code):
         self.settings.setValue("language", code)
         self.show_osd(tr("The language changes the next time you start the player"), 4000)
@@ -1811,6 +1898,9 @@ class Player(QMainWindow):
         self.view.gl.makeCurrent()        # mpv's GL resources must be freed with the context current
         self.engine.terminate()
         self.view.gl.doneCurrent()
+        if not self._update_started and not QApplication.instance().isSavingSession():  # not while Windows shuts down
+            self._update_started = self.updater.install_on_close()
+        self.settings.sync()
         super().closeEvent(e)
 
 
@@ -1833,6 +1923,7 @@ def main():
     w.instance_server = InstanceServer(pipe, w)
     w.instance_server.received.connect(w.open_from_other_launch)
     w.show()
+    w.updater.start()
     w.restore_session()
     if len(sys.argv) > 1:
         w.add_paths(sys.argv[1:])

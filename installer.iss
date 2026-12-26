@@ -104,6 +104,8 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExe}\shell\open\command
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+; the player updated itself and asked to be opened again
+Filename: "{app}\{#MyAppExe}"; Flags: nowait; Check: ShouldRelaunch
 
 [Code]
 var
@@ -176,6 +178,11 @@ function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   { updating: no need to ask where to install }
   Result := (PageID = wpSelectDir) and (PrevDir <> '');
+end;
+
+function ShouldRelaunch(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:RELAUNCH|0}') = '1');
 end;
 
 function IsOurFolder(): Boolean;

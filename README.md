@@ -61,7 +61,9 @@ The interface is available in English and Chinese. It follows the language of Wi
 
 ## Installing
 
-Run the installer from the [releases page](../../releases/latest). It needs no administrator rights. Running a newer installer updates the existing copy in place and keeps your settings and playlist.
+Run the installer from the [releases page](../../releases/latest). It needs no administrator rights.
+
+The player keeps itself up to date: it looks for a new release on GitHub once a day, downloads it in the background and installs it when you close the player. To turn this off, use ⚙ → Update automatically. Running a newer installer yourself also works. Settings and playlist are kept.
 
 The installer is not code-signed, so Windows SmartScreen may warn you the first time. Choose **More info → Run anyway** if you trust this download.
 
@@ -92,6 +94,7 @@ The result is written to `installer/`. Pushing a tag such as `v2.2.3` builds the
 | `win_fullscreen.py` | Borderless fullscreen |
 | `clipper.py` | Clip export with FFmpeg |
 | `subtitles.py` | Finds external subtitle files |
+| `updater.py` | Automatic updates from GitHub releases |
 | `i18n.py` | Interface text in English and Chinese |
 | `single_instance.py` | Hands files to the window that is already open |
 | `build.py`, `installer.iss` | Packaging with PyInstaller and Inno Setup |

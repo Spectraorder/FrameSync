@@ -1,6 +1,6 @@
 [project]
 name = "framesync"
-version = "2.3.0"
+version = "2.4.0"
 description = "A clean Windows video player that matches your monitor's refresh rate to the video's frame rate"
 readme = "README.md"
 license = "GPL-3.0-or-later"

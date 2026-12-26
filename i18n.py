@@ -332,4 +332,26 @@ ZH = {
         "将在下次启动播放器时切换语言",
     "Same as Windows":
         "跟随系统",
+    "Update automatically":
+        "自动更新",
+    "Check for updates (this is {0})":
+        "检查更新 (当前 {0})",
+    "This is the latest version ({0})":
+        "已经是最新版本 ({0})",
+    "Checking for updates…":
+        "正在检查更新…",
+    "Version {0} is available":
+        "有新版本 {0}",
+    "Version {0} is available · Update now":
+        "有新版本 {0} · 立即更新",
+    "Version {0} is ready · Update now":
+        "新版本 {0} 已就绪 · 立即更新",
+    "Otherwise it is installed when you close the player":
+        "不点也行：关闭播放器时会自动安装",
+    "Couldn't update: {0}":
+        "更新失败：{0}",
+    "Downloading the update…":
+        "正在下载更新…",
+    "the installer could not be started":
+        "无法启动安装程序",
 }
